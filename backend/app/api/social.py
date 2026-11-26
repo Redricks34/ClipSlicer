@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import get_app_settings
+from app.api.deps import get_app_settings, to_media_url
 from app.config import Settings
 from app.database import get_db
 from app.models import PublicationJob, SocialAccount
@@ -40,7 +40,15 @@ def _serialize_account(acc: SocialAccount) -> SocialAccountOut:
     )
 
 
-def _serialize_job(job: PublicationJob) -> PublicationJobOut:
+def _serialize_job(job: PublicationJob, settings: Settings | None = None) -> PublicationJobOut:
+    clip = getattr(job, "clip", None)
+    thumb_url = to_media_url(clip.thumbnail_path, settings) if (clip and settings) else None
+    media_url = to_media_url(clip.output_path, settings) if (clip and settings) else None
+    duration = (
+        round(clip.end_time - clip.start_time, 1)
+        if clip and clip.end_time is not None and clip.start_time is not None
+        else None
+    )
     return PublicationJobOut(
         id=job.id,
         clip_id=job.clip_id,
@@ -58,6 +66,12 @@ def _serialize_job(job: PublicationJob) -> PublicationJobOut:
         remote_post_id=job.remote_post_id,
         remote_url=job.remote_url,
         error_message=job.error_message,
+        clip_thumbnail_url=thumb_url,
+        clip_media_url=media_url,
+        clip_duration_sec=duration,
+        block_index=clip.block_index if clip else None,
+        part_index=clip.part_index if clip else None,
+        part_total=clip.part_total if clip else None,
         created_at=job.created_at,
         updated_at=job.updated_at,
     )
@@ -199,15 +213,20 @@ def tiktok_callback(
 
 
 @router.get("/publications", response_model=list[PublicationJobOut])
-def list_publications(db: Session = Depends(get_db)) -> list[PublicationJobOut]:
+def list_publications(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> list[PublicationJobOut]:
     rows = db.scalars(
-        select(PublicationJob).order_by(
+        select(PublicationJob)
+        .options(selectinload(PublicationJob.clip))
+        .order_by(
             PublicationJob.queue_order.asc(),
             PublicationJob.scheduled_at.asc(),
             PublicationJob.created_at.desc(),
         )
     ).all()
-    return [_serialize_job(j) for j in rows]
+    return [_serialize_job(j, settings) for j in rows]
 
 
 @router.post("/publications", response_model=PublicationJobOut, status_code=status.HTTP_201_CREATED)
@@ -232,7 +251,7 @@ def create_publication(
 
     if body.publish_now:
         job = svc.execute_job(job)
-    return _serialize_job(job)
+    return _serialize_job(job, settings)
 
 
 @router.post("/publications/batch", response_model=list[PublicationJobOut], status_code=status.HTTP_201_CREATED)
@@ -252,19 +271,19 @@ def batch_schedule_publications(
         privacy_status=body.privacy_status,
         description_template=body.description_template,
     )
-    return [_serialize_job(j) for j in jobs]
+    return [_serialize_job(j, settings) for j in jobs]
 
 
 @router.post("/publications/reorder", response_model=list[PublicationJobOut])
 def reorder_publications(
     body: PublicationReorderRequest,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
 ) -> list[PublicationJobOut]:
     jobs = [db.get(PublicationJob, jid) for jid in body.job_ids]
     found = [j for j in jobs if j is not None]
     if not found:
         return []
-    # Sort existing scheduled_at slots chronologically and assign them to the new job_ids order
     slots = sorted(
         [j.scheduled_at for j in found if j.scheduled_at is not None]
     )
@@ -275,7 +294,7 @@ def reorder_publications(
     db.commit()
     for job in found:
         db.refresh(job)
-    return [_serialize_job(j) for j in found]
+    return [_serialize_job(j, settings) for j in found]
 
 
 @router.patch("/publications/{job_id}", response_model=PublicationJobOut)
@@ -283,12 +302,17 @@ def update_publication_job(
     job_id: str,
     body: PublicationUpdateRequest,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
 ) -> PublicationJobOut:
     job = db.get(PublicationJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Publication job not found")
     if body.title is not None:
         job.title = body.title
+    if body.description is not None:
+        job.description = body.description
+    if body.tags_json is not None:
+        job.tags_json = list(body.tags_json)
     if body.scheduled_at is not None:
         job.scheduled_at = (
             body.scheduled_at.replace(tzinfo=UTC)
@@ -299,7 +323,7 @@ def update_publication_job(
         job.queue_order = body.queue_order
     db.commit()
     db.refresh(job)
-    return _serialize_job(job)
+    return _serialize_job(job, settings)
 
 
 @router.delete("/publications/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -322,18 +346,22 @@ def publish_job_now(
         raise HTTPException(status_code=404, detail="Publication job not found")
     svc = PublicationService(db, settings)
     job = svc.execute_job(job)
-    return _serialize_job(job)
+    return _serialize_job(job, settings)
 
 
 @router.post("/publications/{job_id}/cancel", response_model=PublicationJobOut)
-def cancel_publication_job(job_id: str, db: Session = Depends(get_db)) -> PublicationJobOut:
+def cancel_publication_job(
+    job_id: str,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> PublicationJobOut:
     job = db.get(PublicationJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Publication job not found")
     job.status = "cancelled"
     db.commit()
     db.refresh(job)
-    return _serialize_job(job)
+    return _serialize_job(job, settings)
 
 
 @router.post("/publications/{job_id}/retry", response_model=PublicationJobOut)
@@ -351,4 +379,4 @@ def retry_publication_job(
     job.scheduled_at = datetime.now(UTC)
     db.commit()
     job = PublicationService(db, settings).execute_job(job)
-    return _serialize_job(job)
+    return _serialize_job(job, settings)

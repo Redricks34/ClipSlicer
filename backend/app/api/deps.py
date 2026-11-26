@@ -53,6 +53,7 @@ def serialize_clip(c: Clip, settings: Settings) -> ClipOut:
         project_id=c.project_id,
         banner_id=c.banner_id,
         title=c.title,
+        description=c.description,
         hook_text=c.hook_text,
         reason=c.reason,
         viral_score=c.viral_score,

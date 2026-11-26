@@ -82,7 +82,7 @@ class PublicationService:
             account_id=account.id,
             platform=account.platform,
             title=(title or clip.title)[:200],
-            description=description or clip.hook_text or clip.title,
+            description=description or clip.description or clip.hook_text or clip.title,
             tags_json=tags if tags is not None else list(clip.hashtags_json or []),
             privacy_status=privacy_status,
             scheduled_at=_ensure_utc(scheduled_at) or datetime.now(UTC),
@@ -136,7 +136,7 @@ class PublicationService:
                 account = self.db.get(SocialAccount, account_id)
                 if account is None:
                     continue
-                desc = description_template.strip() or clip.hook_text or clip.title
+                desc = description_template.strip() or clip.description or clip.hook_text or clip.title
                 job = PublicationJob(
                     clip_id=clip.id,
                     account_id=account.id,

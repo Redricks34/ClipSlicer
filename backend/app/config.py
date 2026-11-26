@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     render_device: str = "cpu"  # cpu | gpu
     auto_delete_published_clips: bool = True
 
+    # Smart tagging & description defaults
+    auto_generate_tags: bool = True
+    auto_include_vpn_tag: bool = True
+    default_base_tags: str = "#shorts,#рек,#fyp,#рекомендации"
+    vpn_promo_tags: str = "#vpn,#впн,#обходблокировок"
+    default_description_template: str = ""
+
     # Downloader / yt-dlp
     ytdlp_proxy: str = ""
 

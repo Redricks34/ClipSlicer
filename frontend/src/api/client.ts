@@ -9,6 +9,7 @@ import type {
   PublicationJob,
   SocialAccount,
   StorageSummary,
+  TagSuggestionResult,
 } from "../types";
 
 const API_BASE = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || "").replace(/\/$/, "");
@@ -91,6 +92,18 @@ export const api = {
     }),
   rerenderClip: (id: string) =>
     request<Clip>(`/clips/${id}/render`, { method: "POST" }),
+  suggestClipTags: (id: string) =>
+    request<TagSuggestionResult>(`/clips/${id}/suggest-tags`, { method: "POST" }),
+  applyBlockMeta: (body: {
+    project_id: string;
+    block_index: number | null;
+    description?: string;
+    hashtags_json?: string[];
+  }) =>
+    request<{ updated_count: number }>("/clips/apply-block-meta", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   deleteClip: (id: string) =>
     request<void>(`/clips/${id}`, { method: "DELETE" }),
 
@@ -162,7 +175,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ job_ids: jobIds }),
     }),
-  updatePublication: (jobId: string, body: { title?: string; scheduled_at?: string; queue_order?: number }) =>
+  updatePublication: (
+    jobId: string,
+    body: { title?: string; description?: string; tags_json?: string[]; scheduled_at?: string; queue_order?: number },
+  ) =>
     request<PublicationJob>(`/publications/${jobId}`, {
       method: "PATCH",
       body: JSON.stringify(body),

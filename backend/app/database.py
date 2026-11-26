@@ -87,6 +87,7 @@ _SCHEMA_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("block_title", "VARCHAR(200) NOT NULL DEFAULT ''"),
         ("part_index", "INTEGER"),
         ("part_total", "INTEGER"),
+        ("description", "TEXT NOT NULL DEFAULT ''"),
     ],
     "banners": [
         ("placement_x", "INTEGER"),

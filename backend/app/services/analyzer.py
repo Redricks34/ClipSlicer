@@ -72,7 +72,7 @@ class HighlightCandidate:
 
 
 def detect_audio_peaks(video_path: Path | str, window_sec: float = 1.0) -> list[AudioPeak]:
-    """Decode audio via FFmpeg into mono 8kHz PCM and compute normalized RMS energy per window."""
+    """Decode audio via streaming FFmpeg pipe into mono 8kHz PCM and compute normalized RMS per window."""
     path = Path(video_path)
     if not path.exists():
         return []
@@ -81,6 +81,9 @@ def detect_audio_peaks(video_path: Path | str, window_sec: float = 1.0) -> list[
     sample_rate = 8000
     cmd = [
         ffmpeg,
+        "-nostdin",
+        "-v",
+        "error",
         "-i",
         str(path),
         "-vn",
@@ -92,20 +95,30 @@ def detect_audio_peaks(video_path: Path | str, window_sec: float = 1.0) -> list[
         "s16le",
         "-",
     ]
-    proc = subprocess.run(cmd, capture_output=True, check=False, **subprocess_window_kwargs())
-    raw = proc.stdout
-    if not raw or len(raw) < 2:
-        return []
-
-    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
-    chunk_size = max(1, int(sample_rate * window_sec))
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        **subprocess_window_kwargs(),
+    )
+    chunk_samples = max(1, int(sample_rate * window_sec))
+    chunk_bytes = chunk_samples * 2
     rms_values: list[float] = []
-    for start_idx in range(0, len(samples), chunk_size):
-        chunk = samples[start_idx : start_idx + chunk_size]
-        if len(chunk) == 0:
-            continue
-        rms = float(np.sqrt(np.mean(np.square(chunk))))
-        rms_values.append(rms)
+    assert proc.stdout is not None
+    try:
+        while True:
+            buf = proc.stdout.read(chunk_bytes)
+            if not buf or len(buf) < 2:
+                break
+            usable_len = len(buf) - (len(buf) % 2)
+            samples = np.frombuffer(buf[:usable_len], dtype=np.int16).astype(np.float32)
+            if len(samples) == 0:
+                continue
+            rms = float(np.sqrt(np.mean(np.square(samples))))
+            rms_values.append(rms)
+    finally:
+        proc.stdout.close()
+        proc.wait()
 
     if not rms_values:
         return []

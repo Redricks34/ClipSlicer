@@ -15,6 +15,13 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
   const [whisperModel, setWhisperModel] = useState("small");
   const [renderDevice, setRenderDevice] = useState<"cpu" | "gpu">("cpu");
   const [autoDeletePublished, setAutoDeletePublished] = useState(true);
+
+  const [autoGenerateTags, setAutoGenerateTags] = useState(true);
+  const [autoIncludeVpnTag, setAutoIncludeVpnTag] = useState(true);
+  const [defaultBaseTags, setDefaultBaseTags] = useState("#shorts,#рек,#fyp,#рекомендации");
+  const [vpnPromoTags, setVpnPromoTags] = useState("#vpn,#впн,#обходблокировок");
+  const [defaultDescTemplate, setDefaultDescTemplate] = useState("");
+
   const [ytdlpProxy, setYtdlpProxy] = useState("");
 
   const [ytId, setYtId] = useState("");
@@ -34,6 +41,11 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
     setWhisperModel(settings.whisper_model);
     setRenderDevice(settings.render_device || "cpu");
     setAutoDeletePublished(settings.auto_delete_published_clips ?? true);
+    setAutoGenerateTags(settings.auto_generate_tags ?? true);
+    setAutoIncludeVpnTag(settings.auto_include_vpn_tag ?? true);
+    setDefaultBaseTags(settings.default_base_tags ?? "#shorts,#рек,#fyp,#рекомендации");
+    setVpnPromoTags(settings.vpn_promo_tags ?? "#vpn,#впн,#обходблокировок");
+    setDefaultDescTemplate(settings.default_description_template ?? "");
     setYtdlpProxy(settings.ytdlp_proxy || "");
     setYtId(settings.youtube_client_id);
     setYtRedirect(settings.youtube_redirect_uri);
@@ -52,6 +64,11 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
       whisper_model: whisperModel,
       render_device: renderDevice,
       auto_delete_published_clips: autoDeletePublished,
+      auto_generate_tags: autoGenerateTags,
+      auto_include_vpn_tag: autoIncludeVpnTag,
+      default_base_tags: defaultBaseTags,
+      vpn_promo_tags: vpnPromoTags,
+      default_description_template: defaultDescTemplate,
       ytdlp_proxy: ytdlpProxy,
       youtube_client_id: ytId,
       youtube_client_secret: ytSecret,
@@ -71,7 +88,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
       <div>
         <h2 className="text-xl font-semibold text-zinc-100">ИИ-провайдер для поиска моментов и рендер</h2>
         <p className="text-sm text-zinc-400">
-          Выбор CPU/GPU кодирования, автоочистка фрагментов после публикации и шифрованное хранение ключей.
+          Выбор CPU/GPU кодирования, авто-выдача тегов (+VPN), шаблон описаний и автоочистка.
         </p>
       </div>
 
@@ -108,6 +125,64 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
               Автоматически удалять фрагменты с диска после отправки во все аккаунты
             </label>
           </div>
+        </div>
+      </div>
+
+      {/* Automatic Tagging & VPN Promo Tag Settings */}
+      <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#121215] p-5">
+        <h3 className="text-sm font-semibold text-zinc-100">Автоматическая выдача тегов и описаний</h3>
+        <div className="flex flex-wrap gap-6 text-xs text-zinc-200">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={autoGenerateTags}
+              onChange={(e) => setAutoGenerateTags(e.target.checked)}
+              className="h-4 w-4 accent-zinc-100"
+            />
+            Автоматически подбирать теги для новых отрезков
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={autoIncludeVpnTag}
+              onChange={(e) => setAutoIncludeVpnTag(e.target.checked)}
+              className="h-4 w-4 accent-zinc-100"
+            />
+            Автоматически добавлять теги рекламы VPN (при активном баннере)
+          </label>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs text-zinc-400">Базовые теги по умолчанию</label>
+            <input
+              value={defaultBaseTags}
+              onChange={(e) => setDefaultBaseTags(e.target.value)}
+              placeholder="#shorts, #рек, #fyp"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-zinc-400">Настраиваемые VPN-теги</label>
+            <input
+              value={vpnPromoTags}
+              onChange={(e) => setVpnPromoTags(e.target.value)}
+              placeholder="#vpn, #впн, #обходблокировок"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs text-zinc-400">
+            Шаблон авто-описания клипов (переменные: {"{project}"}, {"{part}"}, {"{hook}"}, {"{promo}"})
+          </label>
+          <input
+            value={defaultDescTemplate}
+            onChange={(e) => setDefaultDescTemplate(e.target.value)}
+            placeholder="Например: {project} · {part} · {promo}"
+            className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
+          />
         </div>
       </div>
 
@@ -157,7 +232,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
               onChange={(e) => setWhisperModel(e.target.value)}
               className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             >
-              <option value="tiny">tiny (самая быстрая)</option>
+              <option value="tiny">tiny (мало ОЗУ, быстрая)</option>
               <option value="base">base</option>
               <option value="small">small (рекомендуется)</option>
               <option value="medium">medium</option>

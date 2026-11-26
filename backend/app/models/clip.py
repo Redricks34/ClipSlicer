@@ -30,6 +30,7 @@ class Clip(Base):
     )
 
     title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     hook_text: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     viral_score: Mapped[int] = mapped_column(Integer, nullable=False, default=75)

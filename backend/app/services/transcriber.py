@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import subprocess
@@ -26,13 +27,25 @@ except ImportError:  # pragma: no cover - optional on lightweight Windows setups
 
 
 @lru_cache(maxsize=2)
-def _load_whisper_model(model_name: str, device: str, compute_type: str):
+def _load_whisper_model(model_name: str, device: str, compute_type: str, cpu_threads: int = 4):
     if not WHISPER_AVAILABLE or WhisperModel is None:
         return None
     resolved_device = device
     if resolved_device == "auto":
         resolved_device = "cpu"
-    return WhisperModel(model_name, device=resolved_device, compute_type=compute_type)
+    return WhisperModel(
+        model_name,
+        device=resolved_device,
+        compute_type=compute_type,
+        cpu_threads=cpu_threads,
+    )
+
+
+def _is_oom_error(exc: Exception) -> bool:
+    if isinstance(exc, MemoryError):
+        return True
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("mkl_malloc", "allocate memory", "bad_alloc", "out of memory"))
 
 
 def _decode_audio_pcm16k(
@@ -82,6 +95,27 @@ def _decode_audio_pcm16k(
     return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
+def _run_model_transcribe(
+    model,
+    audio_array: np.ndarray,
+    lang_arg: str | None,
+    progress_callback: Callable[[float, float], None] | None,
+) -> list:
+    segments_iter, info = model.transcribe(
+        audio_array,
+        language=lang_arg,
+        word_timestamps=True,
+        vad_filter=True,
+    )
+    total_dur = float(getattr(info, "duration", 0.0) or 0.0)
+    segments_list = []
+    for seg in segments_iter:
+        segments_list.append(seg)
+        if progress_callback is not None:
+            progress_callback(float(seg.end), total_dur)
+    return segments_list
+
+
 def transcribe_video(
     video_path: Path | str,
     *,
@@ -98,10 +132,6 @@ def transcribe_video(
         logger.info("faster-whisper is not installed in this environment; skipping ASR transcription")
         return []
 
-    model = _load_whisper_model(model_name, device, compute_type)
-    if model is None:
-        return []
-
     audio_array = _decode_audio_pcm16k(video_path, start_time=start_time, end_time=end_time)
     if audio_array.size < 1600:
         return []
@@ -113,37 +143,42 @@ def transcribe_video(
         else 0.0
     )
 
+    segments_list: list = []
     try:
-        segments_iter, info = model.transcribe(
-            audio_array,
-            language=lang_arg,
-            word_timestamps=True,
-            vad_filter=True,
-        )
-        total_dur = float(getattr(info, "duration", 0.0) or 0.0)
-        segments_list = []
-        for seg in segments_iter:
-            segments_list.append(seg)
-            if progress_callback is not None:
-                progress_callback(float(seg.end), total_dur)
+        model = _load_whisper_model(model_name, device, compute_type, 4)
+        if model is None:
+            return []
+        segments_list = _run_model_transcribe(model, audio_array, lang_arg, progress_callback)
     except Exception as exc:
-        if device == "cuda":
-            logger.warning("CUDA Whisper failed (%s); falling back to CPU int8", exc)
-            cpu_model = _load_whisper_model(model_name, "cpu", "int8")
-            if cpu_model is None:
-                return []
-            segments_iter, info = cpu_model.transcribe(
-                audio_array,
-                language=lang_arg,
-                word_timestamps=True,
-                vad_filter=True,
+        if _is_oom_error(exc) and model_name != "tiny":
+            logger.warning(
+                "Whisper OOM (%s) on model=%s; freeing cache and falling back to tiny cpu int8",
+                exc,
+                model_name,
             )
-            total_dur = float(getattr(info, "duration", 0.0) or 0.0)
-            segments_list = []
-            for seg in segments_iter:
-                segments_list.append(seg)
-                if progress_callback is not None:
-                    progress_callback(float(seg.end), total_dur)
+            _load_whisper_model.cache_clear()
+            gc.collect()
+            tiny_model = _load_whisper_model("tiny", "cpu", "int8", 2)
+            if tiny_model is None:
+                return []
+            segments_list = _run_model_transcribe(tiny_model, audio_array, lang_arg, progress_callback)
+        elif device == "cuda":
+            logger.warning("CUDA Whisper failed (%s); falling back to CPU int8", exc)
+            try:
+                cpu_model = _load_whisper_model(model_name, "cpu", "int8", 4)
+                if cpu_model is None:
+                    return []
+                segments_list = _run_model_transcribe(cpu_model, audio_array, lang_arg, progress_callback)
+            except Exception as cpu_exc:
+                if _is_oom_error(cpu_exc) and model_name != "tiny":
+                    _load_whisper_model.cache_clear()
+                    gc.collect()
+                    tiny_model = _load_whisper_model("tiny", "cpu", "int8", 2)
+                    if tiny_model is None:
+                        return []
+                    segments_list = _run_model_transcribe(tiny_model, audio_array, lang_arg, progress_callback)
+                else:
+                    raise
         else:
             raise
 

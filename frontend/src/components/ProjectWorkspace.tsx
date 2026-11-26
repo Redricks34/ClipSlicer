@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { CalendarPlus, Download, Layers, RefreshCw, Send, Trash2 } from "lucide-react";
-import { subscribeProjectEvents } from "../api/client";
-import type { Banner, Clip, Project, SocialAccount, SubtitleSegment } from "../types";
+import { CalendarPlus, Download, Layers, Plus, RefreshCw, Save, Send, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { api, subscribeProjectEvents } from "../api/client";
+import type { Banner, Clip, Project, SocialAccount, SubtitleSegment, TagSuggestionResult } from "../types";
 import { PhonePreview } from "./PhonePreview";
 
 interface ProjectWorkspaceProps {
@@ -57,6 +57,13 @@ export function ProjectWorkspace({
     selectedProject?.clips.find((c) => c.id === selectedClipId) || selectedProject?.clips[0] || null;
 
   const [draftTitle, setDraftTitle] = useState("");
+  const [draftDescription, setDraftDescription] = useState("");
+  const [draftTags, setDraftTags] = useState<string[]>([]);
+  const [newTagInput, setNewTagInput] = useState("");
+  const [tagSuggestions, setTagSuggestions] = useState<TagSuggestionResult | null>(null);
+  const [suggestingTags, setSuggestingTags] = useState(false);
+  const [metaNotice, setMetaNotice] = useState<string | null>(null);
+
   const [draftStart, setDraftStart] = useState(0);
   const [draftEnd, setDraftEnd] = useState(30);
   const [draftCrop, setDraftCrop] = useState<"cinema_blur" | "cinema_dark" | "smart_crop">("cinema_blur");
@@ -74,6 +81,10 @@ export function ProjectWorkspace({
   useEffect(() => {
     if (!selectedClip) return;
     setDraftTitle(selectedClip.title);
+    setDraftDescription(selectedClip.description || "");
+    setDraftTags(selectedClip.hashtags_json || []);
+    setTagSuggestions(null);
+    setMetaNotice(null);
     setDraftStart(selectedClip.start_time);
     setDraftEnd(selectedClip.end_time);
     setDraftCrop(selectedClip.crop_mode);
@@ -124,12 +135,68 @@ export function ProjectWorkspace({
     return Array.from(groups.values());
   }, [selectedProject]);
 
-  const handleSaveAndRerender = async () => {
+  const addTag = (raw: string) => {
+    const cleaned = raw.trim().replace(/^#+/, "").toLowerCase();
+    if (!cleaned) return;
+    const tag = `#${cleaned}`;
+    setDraftTags((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
+  };
+
+  const handleSuggestTags = async () => {
+    if (!selectedClip) return;
+    setSuggestingTags(true);
+    try {
+      const res = await api.suggestClipTags(selectedClip.id);
+      setTagSuggestions(res);
+    } finally {
+      setSuggestingTags(false);
+    }
+  };
+
+  const handleSaveMetadataOnly = async () => {
     if (!selectedClip) return;
     setSaving(true);
+    setMetaNotice(null);
     try {
       await onUpdateClip(selectedClip.id, {
         title: draftTitle,
+        description: draftDescription,
+        hashtags_json: draftTags,
+      });
+      await onRefreshProjects();
+      setMetaNotice("Описание и теги сохранены");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleApplyToBlock = async () => {
+    if (!selectedProject || !selectedClip || selectedClip.block_index === null) return;
+    setSaving(true);
+    setMetaNotice(null);
+    try {
+      const res = await api.applyBlockMeta({
+        project_id: selectedProject.id,
+        block_index: selectedClip.block_index,
+        description: draftDescription,
+        hashtags_json: draftTags,
+      });
+      await onRefreshProjects();
+      setMetaNotice(`Обновлено частей в блоке: ${res.updated_count}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveAndRerender = async () => {
+    if (!selectedClip) return;
+    setSaving(true);
+    setMetaNotice(null);
+    try {
+      await onUpdateClip(selectedClip.id, {
+        title: draftTitle,
+        description: draftDescription,
+        hashtags_json: draftTags,
         start_time: draftStart,
         end_time: draftEnd,
         crop_mode: draftCrop,
@@ -266,7 +333,7 @@ export function ProjectWorkspace({
                             </span>
                           </div>
                           <div className="mt-1 line-clamp-1 text-[11px] text-zinc-400">
-                            {clip.hook_text || clip.reason}
+                            {clip.description || clip.hook_text || clip.reason}
                           </div>
                           <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-zinc-500">
                             <span>
@@ -298,7 +365,7 @@ export function ProjectWorkspace({
               {selectedClip && (
                 <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#121215] p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h4 className="text-sm font-semibold text-zinc-100">Редактор клипа и субтитров</h4>
+                    <h4 className="text-sm font-semibold text-zinc-100">Редактор отрезка, описания, тегов и субтитров</h4>
                     <div className="flex flex-wrap gap-2">
                       {selectedClip.status === "ready" && (
                         <a
@@ -311,19 +378,34 @@ export function ProjectWorkspace({
                       )}
                       <button
                         type="button"
+                        onClick={() => void handleSaveMetadataOnly()}
+                        disabled={saving}
+                        className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 disabled:opacity-50"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        Сохранить текст и теги
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleSaveAndRerender}
                         disabled={saving}
                         className="flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-50"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
-                        {saving ? "Рендер..." : "Сохранить и перерендерить"}
+                        {saving ? "Рендер..." : "Перерендерить"}
                       </button>
                     </div>
                   </div>
 
+                  {metaNotice && (
+                    <div className="rounded-lg border border-white/15 bg-[#09090B] px-3 py-1.5 text-xs text-zinc-200">
+                      {metaNotice}
+                    </div>
+                  )}
+
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div className="sm:col-span-2">
-                      <label className="mb-1 block text-xs text-zinc-400">Заголовок</label>
+                      <label className="mb-1 block text-xs text-zinc-400">Заголовок для YouTube Shorts / TikTok</label>
                       <input
                         value={draftTitle}
                         onChange={(e) => setDraftTitle(e.target.value)}
@@ -350,6 +432,151 @@ export function ProjectWorkspace({
                         className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
                       />
                     </div>
+                  </div>
+
+                  {/* Description */}
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-xs text-zinc-400">
+                      <label>Описание ролика (TikTok и YouTube Shorts)</label>
+                      {selectedClip.block_index !== null && (
+                        <button
+                          type="button"
+                          onClick={() => void handleApplyToBlock()}
+                          disabled={saving}
+                          className="text-[11px] text-zinc-300 underline decoration-zinc-600 hover:text-white"
+                        >
+                          Применить описание и теги ко всему блоку ({`{part}`} авто)
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={draftDescription}
+                      onChange={(e) => setDraftDescription(e.target.value)}
+                      placeholder="Описание, призыв перейти по ссылке / промокод VPN..."
+                      className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500"
+                    />
+                  </div>
+
+                  {/* Tags & Suggest */}
+                  <div className="space-y-2.5 rounded-xl border border-white/[0.06] bg-[#09090B] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                        <Tag className="h-3.5 w-3.5 text-zinc-400" />
+                        Хештеги ({draftTags.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleSuggestTags()}
+                        disabled={suggestingTags}
+                        className="flex items-center gap-1 rounded-lg border border-white/15 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {suggestingTags ? "Подбор..." : "Предложить теги (+VPN)"}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {draftTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121215] px-2 py-0.5 text-[11px] text-zinc-200"
+                        >
+                          {tag}
+                          <button
+                            type="button"
+                            onClick={() => setDraftTags((prev) => prev.filter((t) => t !== tag))}
+                            className="text-zinc-500 hover:text-zinc-200"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex gap-2">
+                      <input
+                        value={newTagInput}
+                        onChange={(e) => setNewTagInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addTag(newTagInput);
+                            setNewTagInput("");
+                          }
+                        }}
+                        placeholder="#тег или слово (Enter)"
+                        className="flex-1 rounded-lg border border-white/10 bg-[#121215] px-2.5 py-1 text-xs text-zinc-100 placeholder:text-zinc-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          addTag(newTagInput);
+                          setNewTagInput("");
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-800"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Добавить
+                      </button>
+                    </div>
+
+                    {tagSuggestions && (
+                      <div className="space-y-1.5 border-t border-white/[0.06] pt-2">
+                        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                          <span>Предложения (нажмите чтобы добавить):</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const merged = [...draftTags];
+                              for (const t of [
+                                ...tagSuggestions.content_tags,
+                                ...tagSuggestions.vpn_tags,
+                                ...tagSuggestions.base_tags,
+                              ]) {
+                                if (!merged.includes(t)) merged.push(t);
+                              }
+                              setDraftTags(merged);
+                            }}
+                            className="text-zinc-200 underline decoration-zinc-600 hover:text-white"
+                          >
+                            Добавить все
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {tagSuggestions.content_tags.map((t) => (
+                            <button
+                              key={`c-${t}`}
+                              type="button"
+                              onClick={() => addTag(t)}
+                              className="rounded-md border border-white/10 bg-[#121215] px-2 py-0.5 text-[11px] text-zinc-300 hover:border-white/30"
+                            >
+                              + {t}
+                            </button>
+                          ))}
+                          {tagSuggestions.vpn_tags.map((t) => (
+                            <button
+                              key={`v-${t}`}
+                              type="button"
+                              onClick={() => addTag(t)}
+                              className="rounded-md border border-white/25 bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-100 hover:bg-zinc-700"
+                            >
+                              + {t} · VPN
+                            </button>
+                          ))}
+                          {tagSuggestions.base_tags.map((t) => (
+                            <button
+                              key={`b-${t}`}
+                              type="button"
+                              onClick={() => addTag(t)}
+                              className="rounded-md border border-white/10 bg-[#121215] px-2 py-0.5 text-[11px] text-zinc-400 hover:border-white/30"
+                            >
+                              + {t}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-3">

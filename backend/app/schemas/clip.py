@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 class ClipUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
     hook_text: str | None = Field(default=None, max_length=300)
     start_time: float | None = Field(default=None, ge=0.0)
     end_time: float | None = Field(default=None, gt=0.0)
@@ -18,11 +19,19 @@ class ClipUpdateRequest(BaseModel):
     hashtags_json: list[str] | None = None
 
 
+class ApplyBlockMetaRequest(BaseModel):
+    project_id: str
+    block_index: int | None = None
+    description: str | None = Field(default=None, max_length=4000)
+    hashtags_json: list[str] | None = None
+
+
 class ClipOut(BaseModel):
     id: str
     project_id: str
     banner_id: str | None
     title: str
+    description: str = ""
     hook_text: str
     reason: str
     viral_score: int

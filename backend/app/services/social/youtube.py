@@ -157,10 +157,15 @@ class YouTubePublisher:
             status_block["privacyStatus"] = "private"
             status_block["publishAt"] = publish_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
+        tag_suffix = " ".join(f"#{t.lstrip('#')}" for t in tags[:15] if t.strip())
+        full_desc = description.strip()
+        if tag_suffix and tag_suffix.split()[0].lower() not in full_desc.lower():
+            full_desc = f"{full_desc}\n\n{tag_suffix}".strip()
+
         metadata = {
             "snippet": {
                 "title": clean_title,
-                "description": description[:4500],
+                "description": full_desc[:4500],
                 "tags": [t.lstrip("#") for t in tags[:15]],
                 "categoryId": "24",  # Entertainment
             },

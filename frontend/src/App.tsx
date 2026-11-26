@@ -60,7 +60,7 @@ export default function App() {
   useEffect(() => {
     if (tab !== "projects") return;
     const timer = window.setInterval(() => {
-      void refreshProjects().catch(() => {});
+      void refreshProjects().catch(() => { });
     }, 4000);
     return () => window.clearInterval(timer);
   }, [tab, refreshProjects]);
@@ -230,8 +230,8 @@ export default function App() {
               await api.reorderPublications(jobIds);
               setPublications(await api.listPublications());
             }}
-            onUpdateJobSchedule={async (jobId, scheduledAt) => {
-              await api.updatePublication(jobId, { scheduled_at: scheduledAt });
+            onUpdateJob={async (jobId, patch) => {
+              await api.updatePublication(jobId, patch);
               setPublications(await api.listPublications());
             }}
             onDeleteJob={async (jobId) => {

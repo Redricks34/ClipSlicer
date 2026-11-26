@@ -91,6 +91,7 @@ export interface Clip {
   project_id: string;
   banner_id: string | null;
   title: string;
+  description: string;
   hook_text: string;
   reason: string;
   viral_score: number;
@@ -170,8 +171,21 @@ export interface PublicationJob {
   remote_post_id: string | null;
   remote_url: string | null;
   error_message: string | null;
+  clip_thumbnail_url: string | null;
+  clip_media_url: string | null;
+  clip_duration_sec: number | null;
+  block_index: number | null;
+  part_index: number | null;
+  part_total: number | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface TagSuggestionResult {
+  suggested_tags: string[];
+  content_tags: string[];
+  base_tags: string[];
+  vpn_tags: string[];
 }
 
 export interface AppSettings {
@@ -182,6 +196,11 @@ export interface AppSettings {
   whisper_model: string;
   render_device: "cpu" | "gpu";
   auto_delete_published_clips: boolean;
+  auto_generate_tags: boolean;
+  auto_include_vpn_tag: boolean;
+  default_base_tags: string;
+  vpn_promo_tags: string;
+  default_description_template: string;
   ytdlp_proxy: string;
   youtube_client_id: string;
   youtube_redirect_uri: string;

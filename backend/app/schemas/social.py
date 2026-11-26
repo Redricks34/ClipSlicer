@@ -49,6 +49,8 @@ class BatchScheduleRequest(BaseModel):
 
 class PublicationUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=220)
+    description: str | None = Field(default=None, max_length=4000)
+    tags_json: list[str] | None = None
     scheduled_at: datetime | None = None
     queue_order: int | None = Field(default=None, ge=0)
 
@@ -74,5 +76,11 @@ class PublicationJobOut(BaseModel):
     remote_post_id: str | None
     remote_url: str | None
     error_message: str | None
+    clip_thumbnail_url: str | None = None
+    clip_media_url: str | None = None
+    clip_duration_sec: float | None = None
+    block_index: int | None = None
+    part_index: int | None = None
+    part_total: int | None = None
     created_at: datetime
     updated_at: datetime

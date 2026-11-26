@@ -24,6 +24,7 @@ from app.services.publisher import PublicationService
 from app.services.queue import QUEUE_KEY, TaskQueue
 from app.services.renderer import RenderOptions, render_clip
 from app.services.subtitles import SubtitleSegment, generate_ass_subtitles
+from app.services.tagging import build_clip_description, generate_clip_tags
 from app.services.transcriber import transcribe_video
 
 logger = logging.getLogger(__name__)
@@ -408,6 +409,20 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
             db.delete(old_clip)
         db.flush()
 
+        def _cfg_str(key: str, default: str) -> str:
+            r = db.get(AppSetting, key)
+            return r.value if (r is not None and r.value is not None) else default
+
+        def _cfg_bool(key: str, default: bool) -> bool:
+            return _cfg_str(key, "true" if default else "false").lower().strip() in {"1", "true", "yes"}
+
+        auto_tags_enabled = _cfg_bool("auto_generate_tags", settings.auto_generate_tags)
+        include_vpn_tags = _cfg_bool("auto_include_vpn_tag", settings.auto_include_vpn_tag)
+        base_tags_csv = _cfg_str("default_base_tags", settings.default_base_tags)
+        vpn_tags_csv = _cfg_str("vpn_promo_tags", settings.vpn_promo_tags)
+        desc_template = _cfg_str("default_description_template", settings.default_description_template)
+        _, project_banner = _resolve_banner(db, settings, project.banner_id)
+
         created_clips: list[Clip] = []
         for b_idx, cand in enumerate(candidates, start=1):
             if is_blocks:
@@ -421,10 +436,31 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
                     sliced_subs = _slice_segments_for_clip(segments, p_start, p_end)
                     block_label = f"Блок #{b_idx}: {cand.title}" if not cand.title.startswith("Момент #") else cand.title
                     part_title = f"{block_label} · Часть {p_idx}/{part_total}"[:195]
+                    transcript_txt = " ".join(str(s.get("text", "")) for s in sliced_subs)
+                    tags = generate_clip_tags(
+                        project_title=project.title,
+                        clip_title=part_title,
+                        transcript_text=transcript_txt,
+                        base_tags_csv=base_tags_csv,
+                        vpn_promo_tags_csv=vpn_tags_csv,
+                        banner=project_banner,
+                        auto_generate=auto_tags_enabled,
+                        include_vpn=include_vpn_tags,
+                    )
+                    desc = build_clip_description(
+                        template=desc_template,
+                        project_title=project.title,
+                        clip_title=part_title,
+                        hook_text=cand.hook_text,
+                        part_index=p_idx,
+                        part_total=part_total,
+                        banner=project_banner,
+                    )
                     c = Clip(
                         project_id=project.id,
                         banner_id=project.banner_id,
                         title=part_title,
+                        description=desc,
                         hook_text=cand.hook_text,
                         reason=cand.reason,
                         viral_score=cand.viral_score,
@@ -437,17 +473,36 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
                         crop_mode=project.crop_mode,
                         subtitle_preset=project.subtitle_preset,
                         subtitles_json=sliced_subs,
-                        hashtags_json=cand.hashtags,
+                        hashtags_json=tags if tags else list(cand.hashtags),
                         status="rendering",
                     )
                     db.add(c)
                     created_clips.append(c)
             else:
                 sliced_subs = _slice_segments_for_clip(segments, cand.start_time, cand.end_time)
+                transcript_txt = " ".join(str(s.get("text", "")) for s in sliced_subs)
+                tags = generate_clip_tags(
+                    project_title=project.title,
+                    clip_title=cand.title,
+                    transcript_text=transcript_txt,
+                    base_tags_csv=base_tags_csv,
+                    vpn_promo_tags_csv=vpn_tags_csv,
+                    banner=project_banner,
+                    auto_generate=auto_tags_enabled,
+                    include_vpn=include_vpn_tags,
+                )
+                desc = build_clip_description(
+                    template=desc_template,
+                    project_title=project.title,
+                    clip_title=cand.title,
+                    hook_text=cand.hook_text,
+                    banner=project_banner,
+                )
                 c = Clip(
                     project_id=project.id,
                     banner_id=project.banner_id,
                     title=cand.title,
+                    description=desc,
                     hook_text=cand.hook_text,
                     reason=cand.reason,
                     viral_score=cand.viral_score,
@@ -456,7 +511,7 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
                     crop_mode=project.crop_mode,
                     subtitle_preset=project.subtitle_preset,
                     subtitles_json=sliced_subs,
-                    hashtags_json=cand.hashtags,
+                    hashtags_json=tags if tags else list(cand.hashtags),
                     status="rendering",
                 )
                 db.add(c)

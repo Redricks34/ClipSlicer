@@ -4,13 +4,17 @@ import {
   ArrowUp,
   CalendarClock,
   ExternalLink,
+  Film,
+  GripVertical,
   Layers,
   Link2,
+  Pencil,
   RefreshCw,
   Send,
   Trash2,
   XCircle,
 } from "lucide-react";
+import { mediaUrl } from "../api/client";
 import type { Clip, Project, PublicationJob, SocialAccount } from "../types";
 
 interface PublishQueueProps {
@@ -30,7 +34,10 @@ interface PublishQueueProps {
     startAt?: string | null;
   }) => Promise<void>;
   onReorderJobs: (jobIds: string[]) => Promise<void>;
-  onUpdateJobSchedule: (jobId: string, scheduledAt: string) => Promise<void>;
+  onUpdateJob: (
+    jobId: string,
+    patch: { title?: string; description?: string; tags_json?: string[]; scheduled_at?: string },
+  ) => Promise<void>;
   onDeleteJob: (jobId: string) => Promise<void>;
   onPublishNow: (jobId: string) => Promise<void>;
   onCancelJob: (jobId: string) => Promise<void>;
@@ -65,7 +72,7 @@ export function PublishQueue({
   onDeleteAccount,
   onBatchSchedule,
   onReorderJobs,
-  onUpdateJobSchedule,
+  onUpdateJob,
   onDeleteJob,
   onPublishNow,
   onCancelJob,
@@ -108,11 +115,22 @@ export function PublishQueue({
   const [startAt, setStartAt] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  // Drag & Drop + Preview + Inline Edit state
+  const [draggedJobId, setDraggedJobId] = useState<string | null>(null);
+  const [dragOverJobId, setDragOverJobId] = useState<string | null>(null);
+  const [previewJobId, setPreviewJobId] = useState<string>("");
+  const [editingJobId, setEditingJobId] = useState<string | null>(null);
+  const [editDesc, setEditDesc] = useState("");
+  const [editTagsText, setEditTagsText] = useState("");
+
   useEffect(() => {
     if (preselectedClipIds && preselectedClipIds.length > 0) {
       setSelectedClips(preselectedClipIds);
     }
   }, [preselectedClipIds]);
+
+  const previewJob =
+    publications.find((j) => j.id === previewJobId) || publications[0] || null;
 
   const handleBatch = async () => {
     setError(null);
@@ -155,13 +173,55 @@ export function PublishQueue({
     await onReorderJobs(next);
   };
 
+  const handleDropOnJob = async (targetJobId: string) => {
+    if (!draggedJobId || draggedJobId === targetJobId) {
+      setDraggedJobId(null);
+      setDragOverJobId(null);
+      return;
+    }
+    const ids = scheduledJobs.map((j) => j.id);
+    const fromIdx = ids.indexOf(draggedJobId);
+    const toIdx = ids.indexOf(targetJobId);
+    if (fromIdx === -1 || toIdx === -1) {
+      setDraggedJobId(null);
+      setDragOverJobId(null);
+      return;
+    }
+    const reordered = [...ids];
+    const [moved] = reordered.splice(fromIdx, 1);
+    reordered.splice(toIdx, 0, moved);
+    setDraggedJobId(null);
+    setDragOverJobId(null);
+    await onReorderJobs(reordered);
+  };
+
+  const openEditDrawer = (job: PublicationJob) => {
+    if (editingJobId === job.id) {
+      setEditingJobId(null);
+      return;
+    }
+    setEditingJobId(job.id);
+    setEditDesc(job.description || "");
+    setEditTagsText((job.tags_json || []).join(", "));
+  };
+
+  const saveEditDrawer = async (jobId: string) => {
+    const tags = editTagsText
+      .split(/[\s,;]+/)
+      .map((t) => t.trim().replace(/^#+/, "").toLowerCase())
+      .filter(Boolean)
+      .map((t) => `#${t}`);
+    await onUpdateJob(jobId, { description: editDesc, tags_json: tags });
+    setEditingJobId(null);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-zinc-100">Подключённые аккаунты TikTok и YouTube</h2>
           <p className="text-sm text-zinc-400">
-            Настройка очереди публикаций по блокам и отдельным кускам. Готовые файлы очищаются после отправки автоматически.
+            Настройка очереди по блокам и отдельным кускам с перетаскиванием и превью.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -240,7 +300,7 @@ export function PublishQueue({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-semibold text-zinc-100">
             <CalendarClock className="h-4 w-4 text-zinc-300" />
-            Очередь публикаций: блоки и отдельные фрагменты
+            Поставить в очередь
           </div>
 
           <div className="flex rounded-xl border border-white/[0.08] bg-[#09090B] p-1">
@@ -348,10 +408,9 @@ export function PublishQueue({
           </div>
         </div>
 
-        {/* Intervals & start */}
         <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-zinc-400">Шаг между частями (мин):</span>
+            <span className="text-xs text-zinc-400">Шаг (мин):</span>
             <input
               type="number"
               min={1}
@@ -409,110 +468,268 @@ export function PublishQueue({
         </div>
       </div>
 
-      {/* Queue list */}
-      <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121215]">
-        <div className="border-b border-white/[0.06] px-5 py-3 text-sm font-semibold text-zinc-100">
-          Очередь публикаций ({publications.length})
-        </div>
-        <div className="divide-y divide-white/[0.06]">
-          {publications.length === 0 ? (
-            <div className="p-6 text-center text-sm text-zinc-500">Очередь пуста</div>
-          ) : (
-            publications.map((job) => (
-              <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium text-zinc-100">
-                    [{job.platform.toUpperCase()}] {job.title}
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-zinc-400">
-                    <span className="font-mono text-zinc-300">{job.status}</span>
-                    {job.status === "scheduled" ? (
-                      <input
-                        type="datetime-local"
-                        value={toDatetimeLocalValue(job.scheduled_at)}
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            void onUpdateJobSchedule(job.id, new Date(e.target.value).toISOString());
-                          }
-                        }}
-                        className="rounded border border-white/10 bg-[#09090B] px-2 py-0.5 text-[11px] text-zinc-200"
-                      />
-                    ) : (
-                      job.scheduled_at && <span>{new Date(job.scheduled_at).toLocaleString()}</span>
-                    )}
-                    {job.error_message && <span className="text-rose-300">{job.error_message}</span>}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  {job.remote_url && (
-                    <a
-                      href={job.remote_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-zinc-200"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Открыть
-                    </a>
-                  )}
-                  {job.status === "scheduled" && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void moveScheduled(job.id, -1)}
-                        title="Выше в очереди"
-                        className="rounded-lg border border-white/10 p-1 text-zinc-300 hover:bg-zinc-800"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void moveScheduled(job.id, 1)}
-                        title="Ниже в очереди"
-                        className="rounded-lg border border-white/10 p-1 text-zinc-300 hover:bg-zinc-800"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onPublishNow(job.id)}
-                        className="flex items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1 font-medium text-zinc-950 hover:bg-white"
-                      >
-                        <Send className="h-3 w-3" />
-                        Сейчас
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onCancelJob(job.id)}
-                        className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#09090B] px-2.5 py-1 text-zinc-300"
-                      >
-                        <XCircle className="h-3 w-3" />
-                        Отмена
-                      </button>
-                    </>
-                  )}
-                  {job.status === "failed" && (
-                    <button
-                      type="button"
-                      onClick={() => onRetryJob(job.id)}
-                      className="flex items-center gap-1 rounded-lg border border-white/10 bg-zinc-800 px-2.5 py-1 text-zinc-200"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      Повтор
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void onDeleteJob(job.id)}
-                    title="Удалить из очереди"
-                    className="rounded-lg p-1 text-zinc-500 hover:text-rose-300"
+      {/* Drag-and-Drop Queue + Live 9:16 Preview */}
+      <div className="grid gap-6 xl:grid-cols-[1fr_300px]">
+        <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#121215]">
+          <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3">
+            <span className="text-sm font-semibold text-zinc-100">Очередь публикаций ({publications.length})</span>
+            <span className="text-[11px] text-zinc-400">Перетаскивайте строки ⠿ для смены порядка</span>
+          </div>
+          <div className="divide-y divide-white/[0.06]">
+            {publications.length === 0 ? (
+              <div className="p-8 text-center text-sm text-zinc-500">Очередь пуста</div>
+            ) : (
+              publications.map((job) => {
+                const isSelected = previewJob?.id === job.id;
+                const isDragOver = dragOverJobId === job.id && draggedJobId !== job.id;
+                return (
+                  <div
+                    key={job.id}
+                    draggable={job.status === "scheduled"}
+                    onDragStart={() => setDraggedJobId(job.id)}
+                    onDragOver={(e) => {
+                      if (job.status === "scheduled") {
+                        e.preventDefault();
+                        setDragOverJobId(job.id);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverJobId === job.id) setDragOverJobId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      void handleDropOnJob(job.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedJobId(null);
+                      setDragOverJobId(null);
+                    }}
+                    onClick={() => setPreviewJobId(job.id)}
+                    className={`cursor-pointer px-4 py-3 text-xs transition ${
+                      isDragOver
+                        ? "bg-zinc-800/90 ring-1 ring-inset ring-zinc-300"
+                        : isSelected
+                          ? "bg-zinc-900/90"
+                          : "hover:bg-zinc-900/50"
+                    }`}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <span
+                          className={`shrink-0 ${
+                            job.status === "scheduled" ? "cursor-grab text-zinc-400" : "text-zinc-700"
+                          }`}
+                          title="Перетащить"
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </span>
+
+                        {job.clip_thumbnail_url ? (
+                          <img
+                            src={mediaUrl(job.clip_thumbnail_url)}
+                            alt={job.title}
+                            className="h-14 w-8 shrink-0 rounded-md border border-white/10 bg-zinc-950 object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-14 w-8 shrink-0 items-center justify-center rounded-md border border-white/10 bg-zinc-950 text-zinc-600">
+                            <Film className="h-3.5 w-3.5" />
+                          </div>
+                        )}
+
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-zinc-100">
+                            [{job.platform.toUpperCase()}] {job.title}
+                          </div>
+                          {job.description && (
+                            <div className="mt-0.5 line-clamp-1 text-[11px] text-zinc-400">{job.description}</div>
+                          )}
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-zinc-400">
+                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-200">
+                              {job.status}
+                            </span>
+                            {job.clip_duration_sec && (
+                              <span className="font-mono text-[10px] text-zinc-500">{job.clip_duration_sec}с</span>
+                            )}
+                            {job.status === "scheduled" ? (
+                              <input
+                                type="datetime-local"
+                                value={toDatetimeLocalValue(job.scheduled_at)}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    void onUpdateJob(job.id, { scheduled_at: new Date(e.target.value).toISOString() });
+                                  }
+                                }}
+                                className="rounded border border-white/10 bg-[#09090B] px-2 py-0.5 text-[11px] text-zinc-200"
+                              />
+                            ) : (
+                              job.scheduled_at && <span>{new Date(job.scheduled_at).toLocaleString()}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                        {job.remote_url && (
+                          <a
+                            href={job.remote_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-zinc-200"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditDrawer(job)}
+                          title="Редактировать описание и теги"
+                          className="rounded-lg border border-white/10 p-1 text-zinc-300 hover:bg-zinc-800"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        {job.status === "scheduled" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void moveScheduled(job.id, -1)}
+                              title="Выше в очереди"
+                              className="rounded-lg border border-white/10 p-1 text-zinc-300 hover:bg-zinc-800"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void moveScheduled(job.id, 1)}
+                              title="Ниже в очереди"
+                              className="rounded-lg border border-white/10 p-1 text-zinc-300 hover:bg-zinc-800"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onPublishNow(job.id)}
+                              className="flex items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1 font-medium text-zinc-950 hover:bg-white"
+                            >
+                              <Send className="h-3 w-3" />
+                              Сейчас
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onCancelJob(job.id)}
+                              title="Отменить"
+                              className="rounded-lg border border-white/10 bg-[#09090B] p-1 text-zinc-300"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                        {job.status === "failed" && (
+                          <button
+                            type="button"
+                            onClick={() => onRetryJob(job.id)}
+                            className="flex items-center gap-1 rounded-lg border border-white/10 bg-zinc-800 px-2.5 py-1 text-zinc-200"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            Повтор
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteJob(job.id)}
+                          title="Удалить из очереди"
+                          className="rounded-lg p-1 text-zinc-500 hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {editingJobId === job.id && (
+                      <div
+                        className="mt-3 space-y-2 rounded-xl border border-white/10 bg-[#09090B] p-3"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <textarea
+                          rows={2}
+                          value={editDesc}
+                          onChange={(e) => setEditDesc(e.target.value)}
+                          placeholder="Описание для публикации..."
+                          className="w-full rounded-lg border border-white/10 bg-[#121215] px-2.5 py-1.5 text-xs text-zinc-100"
+                        />
+                        <div className="flex gap-2">
+                          <input
+                            value={editTagsText}
+                            onChange={(e) => setEditTagsText(e.target.value)}
+                            placeholder="#shorts, #vpn, #интерны"
+                            className="flex-1 rounded-lg border border-white/10 bg-[#121215] px-2.5 py-1 text-xs text-zinc-100"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void saveEditDrawer(job.id)}
+                            className="rounded-lg bg-zinc-100 px-3 py-1 text-xs font-semibold text-zinc-950 hover:bg-white"
+                          >
+                            Сохранить
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Queue 9:16 Preview Panel */}
+        <div className="rounded-2xl border border-white/[0.08] bg-[#121215] p-4">
+          <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Предпоказ превью очереди
+          </div>
+          {!previewJob ? (
+            <div className="flex h-[420px] items-center justify-center rounded-2xl border border-dashed border-white/10 bg-[#09090B] p-4 text-center text-xs text-zinc-500">
+              Нажмите на элемент очереди слева для просмотра видео, описания и тегов.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="relative mx-auto h-[440px] w-[248px] overflow-hidden rounded-[1.8rem] border-4 border-zinc-800 bg-black">
+                {previewJob.clip_media_url ? (
+                  <video
+                    key={previewJob.id}
+                    src={mediaUrl(previewJob.clip_media_url)}
+                    poster={previewJob.clip_thumbnail_url ? mediaUrl(previewJob.clip_thumbnail_url) : undefined}
+                    controls
+                    playsInline
+                    className="h-full w-full object-cover"
+                  />
+                ) : previewJob.clip_thumbnail_url ? (
+                  <img
+                    src={mediaUrl(previewJob.clip_thumbnail_url)}
+                    alt={previewJob.title}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center px-4 text-center text-xs text-zinc-500">
+                    Медиафайл очищен или ещё рендерится
+                  </div>
+                )}
               </div>
-            ))
+              <div className="space-y-1.5 text-xs">
+                <div className="font-semibold text-zinc-100">{previewJob.title}</div>
+                {previewJob.description && (
+                  <div className="whitespace-pre-line text-[11px] text-zinc-300">{previewJob.description}</div>
+                )}
+                {previewJob.tags_json.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {previewJob.tags_json.map((tag) => (
+                      <span key={tag} className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </div>

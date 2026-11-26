@@ -27,16 +27,15 @@ def _read_setting(db: Session, settings: Settings, key: str, default: str = "") 
     return row.value
 
 
+def _read_bool_setting(db: Session, settings: Settings, key: str, default: bool) -> bool:
+    raw = _read_setting(db, settings, key, "true" if default else "false").lower().strip()
+    return raw in {"1", "true", "yes"}
+
+
 def _build_settings_out(db: Session, settings: Settings) -> SettingsOut:
     render_dev = _read_setting(db, settings, "render_device", settings.render_device).lower()
     if render_dev not in {"cpu", "gpu"}:
         render_dev = "cpu"
-    auto_del_raw = _read_setting(
-        db,
-        settings,
-        "auto_delete_published_clips",
-        "true" if settings.auto_delete_published_clips else "false",
-    ).lower()
     return SettingsOut(
         llm_provider=_read_setting(db, settings, "llm_provider", settings.llm_provider),
         llm_base_url=_read_setting(db, settings, "llm_base_url", settings.llm_base_url),
@@ -44,7 +43,20 @@ def _build_settings_out(db: Session, settings: Settings) -> SettingsOut:
         llm_api_key_set=bool(_read_setting(db, settings, "llm_api_key", settings.llm_api_key)),
         whisper_model=_read_setting(db, settings, "whisper_model", settings.whisper_model),
         render_device=render_dev,
-        auto_delete_published_clips=auto_del_raw in {"1", "true", "yes"},
+        auto_delete_published_clips=_read_bool_setting(
+            db, settings, "auto_delete_published_clips", settings.auto_delete_published_clips
+        ),
+        auto_generate_tags=_read_bool_setting(
+            db, settings, "auto_generate_tags", settings.auto_generate_tags
+        ),
+        auto_include_vpn_tag=_read_bool_setting(
+            db, settings, "auto_include_vpn_tag", settings.auto_include_vpn_tag
+        ),
+        default_base_tags=_read_setting(db, settings, "default_base_tags", settings.default_base_tags),
+        vpn_promo_tags=_read_setting(db, settings, "vpn_promo_tags", settings.vpn_promo_tags),
+        default_description_template=_read_setting(
+            db, settings, "default_description_template", settings.default_description_template
+        ),
         ytdlp_proxy=_read_setting(db, settings, "ytdlp_proxy", settings.ytdlp_proxy),
         youtube_client_id=_read_setting(db, settings, "youtube_client_id", settings.youtube_client_id),
         youtube_redirect_uri=_read_setting(db, settings, "youtube_redirect_uri", settings.youtube_redirect_uri),

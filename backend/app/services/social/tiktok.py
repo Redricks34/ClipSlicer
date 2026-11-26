@@ -145,8 +145,11 @@ class TikTokPublisher:
         if size == 0:
             raise ValueError("Cannot upload empty video file to TikTok")
 
-        tag_suffix = " ".join(f"#{t.lstrip('#')}" for t in tags[:6])
-        caption = f"{title.strip()} {description.strip()} {tag_suffix}".strip()[:2200]
+        tag_suffix = " ".join(f"#{t.lstrip('#')}" for t in tags[:10] if t.strip())
+        clean_title = title.strip()
+        clean_desc = description.strip()
+        base_caption = clean_desc if clean_desc and clean_title.lower() in clean_desc.lower() else f"{clean_title}\n{clean_desc}".strip()
+        caption = f"{base_caption} {tag_suffix}".strip()[:2200]
 
         is_direct = publish_mode == "DIRECT_POST"
         init_url = TIKTOK_DIRECT_INIT_URL if is_direct else TIKTOK_INBOX_INIT_URL
