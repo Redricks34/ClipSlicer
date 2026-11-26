@@ -145,7 +145,7 @@ export default function App() {
   const renderDevice: "cpu" | "gpu" = settings?.render_device || health?.render_device || "cpu";
 
   return (
-    <div className="flex min-h-screen bg-[#09090B] text-zinc-100">
+    <div className="flex h-screen overflow-hidden bg-[#09090B] text-zinc-100">
       <Sidebar
         activeTab={tab}
         onSelectTab={setTab}
