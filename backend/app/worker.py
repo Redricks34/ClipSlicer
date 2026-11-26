@@ -1,0 +1,387 @@
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.database import get_session_factory, init_db
+from app.models import AppSetting, Banner, Clip, Project
+from app.security import TokenCipher
+from app.services.analyzer import HeuristicHighlightFinder, HybridHighlightAnalyzer, LLMHighlightFinder
+from app.services.downloader import download_from_url
+from app.services.ffmpeg_utils import extract_thumbnail, probe_video
+from app.services.publisher import PublicationService
+from app.services.queue import QUEUE_KEY, TaskQueue
+from app.services.renderer import RenderOptions, render_clip
+from app.services.subtitles import SubtitleSegment, generate_ass_subtitles
+from app.services.transcriber import transcribe_video
+
+logger = logging.getLogger(__name__)
+
+
+def _emit(
+    queue: TaskQueue | None,
+    db: Session,
+    project: Project,
+    *,
+    status: str,
+    progress_pct: int,
+    stage_message: str,
+    error_message: str | None = None,
+) -> None:
+    project.status = status
+    project.progress_pct = progress_pct
+    project.stage_message = stage_message
+    project.error_message = error_message
+    db.commit()
+    if queue is not None:
+        queue.publish_progress(
+            project.id,
+            {
+                "project_id": project.id,
+                "status": status,
+                "progress_pct": progress_pct,
+                "stage_message": stage_message,
+                "error_message": error_message,
+            },
+        )
+
+
+def _load_llm_finder(db: Session, settings: Settings) -> LLMHighlightFinder | None:
+    cipher = TokenCipher(settings.app_secret_key)
+
+    def _get(key: str, default: str = "") -> str:
+        row = db.get(AppSetting, key)
+        if row is None or not row.value:
+            return default
+        if row.value_encrypted:
+            try:
+                return cipher.decrypt(row.value)
+            except Exception:
+                return default
+        return row.value
+
+    provider = _get("llm_provider", settings.llm_provider)
+    api_key = _get("llm_api_key", settings.llm_api_key)
+    base_url = _get("llm_base_url", settings.llm_base_url)
+    model = _get("llm_model", settings.llm_model)
+    finder = LLMHighlightFinder(provider=provider, api_key=api_key, base_url=base_url, model=model)
+    return finder if finder.is_configured else None
+
+
+def _slice_segments_for_clip(
+    segments: list[SubtitleSegment],
+    start_time: float,
+    end_time: float,
+) -> list[dict[str, Any]]:
+    sliced: list[dict[str, Any]] = []
+    for seg in segments:
+        if seg.end < start_time or seg.start > end_time:
+            continue
+        rel_start = max(0.0, seg.start - start_time)
+        rel_end = max(rel_start + 0.15, min(end_time - start_time, seg.end - start_time))
+        rel_words = [
+            {
+                "word": w.word,
+                "start": round(max(0.0, w.start - start_time), 3),
+                "end": round(max(0.05, min(end_time - start_time, w.end - start_time)), 3),
+            }
+            for w in seg.words
+            if w.end >= start_time and w.start <= end_time
+        ]
+        sliced.append(
+            {
+                "start": round(rel_start, 3),
+                "end": round(rel_end, 3),
+                "text": seg.text,
+                "words": rel_words,
+            }
+        )
+    if not sliced:
+        # Add concise placeholder caption when video has no speech
+        clip_dur = max(1.0, end_time - start_time)
+        sliced.append(
+            {
+                "start": 0.2,
+                "end": round(min(clip_dur - 0.1, 2.8), 3),
+                "text": "Смотри до конца!",
+                "words": [],
+            }
+        )
+    return sliced
+
+
+def _resolve_banner(db: Session, settings: Settings, banner_id: str | None) -> tuple[Path | None, Banner | None]:
+    if not banner_id:
+        return None, None
+    banner = db.get(Banner, banner_id)
+    if banner is None:
+        return None, None
+    p = Path(banner.file_path)
+    if not p.is_absolute():
+        p = settings.storage_path / p
+    return (p if p.exists() else None), banner
+
+
+def _render_single_clip_record(db: Session, settings: Settings, project: Project, clip: Clip) -> None:
+    if not project.source_path:
+        raise RuntimeError("Project source video path is missing")
+    source_path = Path(project.source_path)
+    if not source_path.is_absolute():
+        source_path = settings.storage_path / source_path
+
+    clip_dir = settings.clips_dir / project.id
+    clip_dir.mkdir(parents=True, exist_ok=True)
+    ass_path = clip_dir / f"{clip.id}.ass"
+    out_video = clip_dir / f"{clip.id}.mp4"
+    out_thumb = clip_dir / f"{clip.id}.jpg"
+
+    segs = [SubtitleSegment.from_dict(item) for item in (clip.subtitles_json or [])]
+    if not segs and project.transcript_json:
+        all_segs = [SubtitleSegment.from_dict(item) for item in project.transcript_json]
+        sliced = _slice_segments_for_clip(all_segs, clip.start_time, clip.end_time)
+        clip.subtitles_json = sliced
+        segs = [SubtitleSegment.from_dict(item) for item in sliced]
+
+    generate_ass_subtitles(
+        segs,
+        output_path=ass_path,
+        preset_name=clip.subtitle_preset,
+        crop_mode=clip.crop_mode,
+    )
+
+    banner_path, banner_obj = _resolve_banner(db, settings, clip.banner_id or project.banner_id)
+    opts = RenderOptions(
+        input_path=source_path,
+        output_path=out_video,
+        start_time=clip.start_time,
+        end_time=clip.end_time,
+        crop_mode=clip.crop_mode,
+        banner_path=banner_path,
+        banner_mime=banner_obj.mime_type if banner_obj else "video/webm",
+        banner_width=banner_obj.width if banner_obj else 980,
+        banner_height=banner_obj.height if banner_obj else 170,
+        banner_top_margin=banner_obj.top_margin if banner_obj else 64,
+        banner_opacity=banner_obj.opacity if banner_obj else 0.96,
+        ass_path=ass_path,
+    )
+    render_clip(opts)
+    extract_thumbnail(out_video, out_thumb, time_sec=min(0.8, max(0.1, (clip.end_time - clip.start_time) / 3)))
+
+    clip.output_path = str(out_video)
+    clip.thumbnail_path = str(out_thumb)
+    clip.status = "ready"
+    clip.error_message = None
+    db.commit()
+
+
+def process_project_task(project_id: str, settings: Settings, queue: TaskQueue | None = None) -> None:
+    db = get_session_factory(settings)()
+    try:
+        project = db.get(Project, project_id)
+        if project is None:
+            return
+
+        # 1. Download if URL source
+        if project.source_type == "url" and not project.source_path:
+            _emit(queue, db, project, status="downloading", progress_pct=10, stage_message="Скачивание видео по ссылке...")
+            assert project.source_url is not None
+            dl = download_from_url(project.source_url, settings.uploads_dir)
+            project.source_path = str(dl.file_path)
+            if not project.title or project.title == "Видео по ссылке":
+                project.title = dl.title[:190]
+            db.commit()
+
+        assert project.source_path is not None
+        src_path = Path(project.source_path)
+        info = probe_video(src_path)
+        project.duration_sec = info.duration_sec
+        project.width = info.width
+        project.height = info.height
+        db.commit()
+
+        # 2. Speech recognition
+        _emit(queue, db, project, status="transcribing", progress_pct=30, stage_message="Распознавание речи (Whisper)...")
+        whisper_row = db.get(AppSetting, "whisper_model")
+        whisper_model = whisper_row.value if (whisper_row and whisper_row.value) else settings.whisper_model
+        segments = transcribe_video(
+            src_path,
+            language=project.language,
+            model_name=whisper_model,
+            device=settings.whisper_device,
+            compute_type=settings.whisper_compute_type,
+        )
+        project.transcript_json = [seg.to_dict() for seg in segments]
+        db.commit()
+
+        # 3. AI / Hybrid highlight analysis
+        _emit(queue, db, project, status="analyzing", progress_pct=50, stage_message="ИИ ищет интересные и смешные моменты...")
+        analyzer = HybridHighlightAnalyzer(
+            llm_finder=_load_llm_finder(db, settings),
+            heuristic_finder=HeuristicHighlightFinder(),
+        )
+        candidates = analyzer.analyze(
+            video_path=src_path,
+            duration_sec=info.duration_sec,
+            segments=segments,
+            max_clips=project.max_clips,
+            min_clip_sec=project.min_clip_sec,
+            max_clip_sec=project.max_clip_sec,
+        )
+
+        # Replace existing clips if reprocessing
+        for old_clip in list(project.clips):
+            db.delete(old_clip)
+        db.flush()
+
+        created_clips: list[Clip] = []
+        for cand in candidates:
+            sliced_subs = _slice_segments_for_clip(segments, cand.start_time, cand.end_time)
+            c = Clip(
+                project_id=project.id,
+                banner_id=project.banner_id,
+                title=cand.title,
+                hook_text=cand.hook_text,
+                reason=cand.reason,
+                viral_score=cand.viral_score,
+                start_time=cand.start_time,
+                end_time=cand.end_time,
+                crop_mode=project.crop_mode,
+                subtitle_preset=project.subtitle_preset,
+                subtitles_json=sliced_subs,
+                hashtags_json=cand.hashtags,
+                status="rendering",
+            )
+            db.add(c)
+            created_clips.append(c)
+        db.commit()
+
+        # 4. Render clips with top animated banner + karaoke subtitles
+        total = max(1, len(created_clips))
+        for idx, clip in enumerate(created_clips, start=1):
+            pct = 55 + int((idx - 1) / total * 40)
+            _emit(
+                queue,
+                db,
+                project,
+                status="rendering",
+                progress_pct=pct,
+                stage_message=f"Рендер клипа {idx} из {total} (9:16 + баннер + субтитры)...",
+            )
+            _render_single_clip_record(db, settings, project, clip)
+
+        # 5. Autopilot scheduling if enabled
+        if project.autopilot_enabled and project.autopilot_account_ids_json and created_clips:
+            pub_service = PublicationService(db, settings)
+            pub_service.schedule_batch(
+                clip_ids=[c.id for c in created_clips],
+                account_ids=list(project.autopilot_account_ids_json),
+                start_at=datetime.now(UTC),
+                interval_hours=project.autopilot_interval_hours,
+            )
+
+        _emit(queue, db, project, status="completed", progress_pct=100, stage_message=f"Готово: {len(created_clips)} клипов")
+    except Exception as exc:
+        logger.exception("Project %s failed", project_id)
+        project = db.get(Project, project_id)
+        if project is not None:
+            _emit(
+                queue,
+                db,
+                project,
+                status="failed",
+                progress_pct=100,
+                stage_message="Ошибка обработки",
+                error_message=str(exc)[:1000],
+            )
+    finally:
+        db.close()
+
+
+def rerender_clip_task(clip_id: str, settings: Settings, queue: TaskQueue | None = None) -> None:
+    db = get_session_factory(settings)()
+    try:
+        clip = db.get(Clip, clip_id)
+        if clip is None:
+            return
+        project = db.get(Project, clip.project_id)
+        if project is None:
+            return
+        clip.status = "rendering"
+        clip.error_message = None
+        db.commit()
+        _render_single_clip_record(db, settings, project, clip)
+        if queue is not None:
+            queue.publish_progress(
+                project.id,
+                {"project_id": project.id, "clip_id": clip.id, "status": "clip_ready"},
+            )
+    except Exception as exc:
+        logger.exception("Rerender clip %s failed", clip_id)
+        clip = db.get(Clip, clip_id)
+        if clip is not None:
+            clip.status = "failed"
+            clip.error_message = str(exc)[:1000]
+            db.commit()
+    finally:
+        db.close()
+
+
+def handle_task_message(message: dict[str, Any], settings: Settings, queue: TaskQueue | None = None) -> None:
+    task_type = message.get("type")
+    payload = message.get("payload") or {}
+    if task_type == "process_project":
+        process_project_task(str(payload["project_id"]), settings, queue)
+    elif task_type == "rerender_clip":
+        rerender_clip_task(str(payload["clip_id"]), settings, queue)
+    elif task_type == "publish_due":
+        db = get_session_factory(settings)()
+        try:
+            PublicationService(db, settings).run_due_jobs()
+        finally:
+            db.close()
+
+
+def run_worker_loop() -> None:  # pragma: no cover - standalone Docker worker entrypoint
+    import redis
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [worker] %(levelname)s %(message)s")
+    settings = get_settings()
+    init_db(settings)
+    queue = TaskQueue(settings)
+    if not settings.redis_url.strip():
+        raise RuntimeError("REDIS_URL must be set when running standalone worker process")
+
+    r = redis.Redis.from_url(settings.redis_url.strip(), decode_responses=True)
+    logger.info("AutoTTVideo worker connected to Redis, waiting for jobs...")
+    last_scheduler_tick = 0.0
+    while True:
+        item = r.blpop(QUEUE_KEY, timeout=2)
+        if item:
+            _, raw = item
+            try:
+                msg = json.loads(raw)
+                handle_task_message(msg, settings, queue)
+            except Exception:
+                logger.exception("Failed to process queued message: %s", raw)
+
+        now = time.monotonic()
+        if now - last_scheduler_tick >= settings.scheduler_poll_interval_seconds:
+            last_scheduler_tick = now
+            db = get_session_factory(settings)()
+            try:
+                PublicationService(db, settings).run_due_jobs()
+            except Exception:
+                logger.exception("Worker scheduled publication poll failed")
+            finally:
+                db.close()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    run_worker_loop()
