@@ -74,6 +74,7 @@ def test_settings_update_and_secret_masking(api_client: TestClient) -> None:
             "llm_provider": "openrouter",
             "llm_model": "openai/gpt-4o-mini",
             "llm_api_key": "sk-or-secret-123456",
+            "ytdlp_proxy": "http://host.docker.internal:10808",
             "youtube_client_id": "yt-cli-123",
             "youtube_client_secret": "yt-sec-987654",
         },
@@ -82,6 +83,7 @@ def test_settings_update_and_secret_masking(api_client: TestClient) -> None:
     body = upd.json()
     assert body["llm_provider"] == "openrouter"
     assert body["llm_api_key_set"] is True
+    assert body["ytdlp_proxy"] == "http://host.docker.internal:10808"
     assert "sk-or-secret-123456" not in str(body)
     assert body["youtube_client_secret_set"] is True
     assert "yt-sec-987654" not in str(body)
@@ -89,6 +91,7 @@ def test_settings_update_and_secret_masking(api_client: TestClient) -> None:
     fetched = api_client.get("/api/v1/settings").json()
     assert fetched["llm_provider"] == "openrouter"
     assert fetched["llm_api_key_set"] is True
+    assert fetched["ytdlp_proxy"] == "http://host.docker.internal:10808"
 
 
 def test_project_from_url_rejects_local_address(api_client: TestClient) -> None:

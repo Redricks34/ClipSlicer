@@ -4,6 +4,7 @@ import ipaddress
 import re
 import shutil
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -43,7 +44,13 @@ def _sanitize_stem(name: str) -> str:
     return safe[:60] or "video"
 
 
-def download_from_url(url: str, target_dir: Path | str) -> DownloadResult:
+def download_from_url(
+    url: str,
+    target_dir: Path | str,
+    *,
+    proxy: str = "",
+    progress_callback: Callable[[float, str], None] | None = None,
+) -> DownloadResult:
     """Download video from YouTube, Twitch, Kick, TikTok, or direct link via yt-dlp."""
     valid_url = validate_url(url)
     dest_dir = Path(target_dir)
@@ -53,7 +60,21 @@ def download_from_url(url: str, target_dir: Path | str) -> DownloadResult:
     outtmpl = str(dest_dir / f"{uid}_%(title).50s.%(ext)s")
     ffmpeg_dir = str(Path(get_ffmpeg_bin()).parent)
 
-    ydl_opts = {
+    def _hook(status_dict: dict) -> None:
+        if progress_callback is None:
+            return
+        st = status_dict.get("status")
+        if st == "downloading":
+            total = status_dict.get("total_bytes") or status_dict.get("total_bytes_estimate") or 0
+            downloaded = status_dict.get("downloaded_bytes") or 0
+            pct = (downloaded / total * 100.0) if total > 0 else 0.0
+            speed = status_dict.get("speed")
+            speed_str = f" ({speed / (1024 * 1024):.1f} МБ/с)" if speed else ""
+            progress_callback(min(100.0, pct), f"Скачивание видео: {pct:.0f}%{speed_str}")
+        elif st == "finished":
+            progress_callback(100.0, "Обработка загруженного видео...")
+
+    ydl_opts: dict = {
         "outtmpl": outtmpl,
         "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*+ba/b",
         "merge_output_format": "mp4",
@@ -62,7 +83,10 @@ def download_from_url(url: str, target_dir: Path | str) -> DownloadResult:
         "no_warnings": True,
         "ffmpeg_location": ffmpeg_dir,
         "socket_timeout": 30,
+        "progress_hooks": [_hook],
     }
+    if proxy.strip():
+        ydl_opts["proxy"] = proxy.strip()
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(valid_url, download=True)

@@ -45,17 +45,34 @@ def transcribe_video(
         return []
 
     lang_arg = None if language in {"auto", "", None} else language
-    segments_iter, _info = model.transcribe(
-        str(video_path),
-        language=lang_arg,
-        word_timestamps=True,
-        vad_filter=True,
-    )
+    try:
+        segments_iter, _info = model.transcribe(
+            str(video_path),
+            language=lang_arg,
+            word_timestamps=True,
+            vad_filter=True,
+        )
+        segments_list = list(segments_iter)
+    except Exception as exc:
+        if device == "cuda":
+            logger.warning("CUDA Whisper failed (%s); falling back to CPU int8", exc)
+            cpu_model = _load_whisper_model(model_name, "cpu", "int8")
+            if cpu_model is None:
+                return []
+            segments_iter, _info = cpu_model.transcribe(
+                str(video_path),
+                language=lang_arg,
+                word_timestamps=True,
+                vad_filter=True,
+            )
+            segments_list = list(segments_iter)
+        else:
+            raise
 
     words: list[WordTimestamp] = []
     fallback_segments: list[SubtitleSegment] = []
 
-    for seg in segments_iter:
+    for seg in segments_list:
         seg_words = getattr(seg, "words", None) or []
         if seg_words:
             for w in seg_words:

@@ -24,6 +24,7 @@ describe("App navigation", () => {
       llm_model: "gpt-4o-mini",
       llm_api_key_set: false,
       whisper_model: "small",
+      ytdlp_proxy: "",
       youtube_client_id: "",
       youtube_redirect_uri: "http://localhost:8000/api/v1/social/youtube/callback",
       youtube_client_secret_set: false,

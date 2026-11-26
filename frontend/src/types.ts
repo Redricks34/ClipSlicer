@@ -141,6 +141,7 @@ export interface AppSettings {
   llm_model: string;
   llm_api_key_set: boolean;
   whisper_model: string;
+  ytdlp_proxy: string;
   youtube_client_id: string;
   youtube_redirect_uri: string;
   youtube_client_secret_set: boolean;

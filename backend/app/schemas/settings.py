@@ -9,6 +9,7 @@ class SettingsUpdateRequest(BaseModel):
     llm_api_key: str | None = None
     llm_model: str | None = None
     whisper_model: str | None = None
+    ytdlp_proxy: str | None = None
     youtube_client_id: str | None = None
     youtube_client_secret: str | None = None
     youtube_redirect_uri: str | None = None
@@ -23,6 +24,7 @@ class SettingsOut(BaseModel):
     llm_model: str
     llm_api_key_set: bool
     whisper_model: str
+    ytdlp_proxy: str
     youtube_client_id: str
     youtube_redirect_uri: str
     youtube_client_secret_set: bool

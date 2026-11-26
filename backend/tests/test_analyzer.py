@@ -30,9 +30,12 @@ def test_validate_url_blocks_private_and_non_http() -> None:
 
 def test_download_from_url_invokes_ytdlp(tmp_path: Path) -> None:
     target_dir = tmp_path / "downloads"
+    captured_opts: dict = {}
+    progress_events: list[tuple[float, str]] = []
 
     class FakeYDL:
         def __init__(self, opts):
+            captured_opts.update(opts)
             self.opts = opts
 
         def __enter__(self):
@@ -42,16 +45,26 @@ def test_download_from_url_invokes_ytdlp(tmp_path: Path) -> None:
             return False
 
         def extract_info(self, url, download=True):
+            for hook in self.opts.get("progress_hooks", []):
+                hook({"status": "downloading", "downloaded_bytes": 512, "total_bytes": 1024, "speed": 2048})
+                hook({"status": "finished"})
             out = target_dir / "sample_video.mp4"
             out.parent.mkdir(parents=True, exist_ok=True)
             create_synthetic_video(out, duration_sec=2.0)
             return {"title": "Funny Movie Scene", "requested_downloads": [{"filepath": str(out)}]}
 
     with patch("app.services.downloader.yt_dlp.YoutubeDL", FakeYDL):
-        result = download_from_url("https://www.youtube.com/watch?v=abc123", target_dir)
+        result = download_from_url(
+            "https://www.youtube.com/watch?v=abc123",
+            target_dir,
+            proxy="http://host.docker.internal:10808",
+            progress_callback=lambda pct, msg: progress_events.append((pct, msg)),
+        )
 
     assert result.file_path.exists()
     assert result.title == "Funny Movie Scene"
+    assert captured_opts["proxy"] == "http://host.docker.internal:10808"
+    assert any(pct == 50.0 for pct, _ in progress_events)
 
 
 def test_detect_audio_peaks_and_scene_changes(tmp_path: Path) -> None:

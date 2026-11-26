@@ -186,13 +186,31 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
     try:
         project = db.get(Project, project_id)
         if project is None:
+            logger.warning("Project %s not found in worker DB (%s)", project_id, settings.database_url)
             return
 
         # 1. Download if URL source
         if project.source_type == "url" and not project.source_path:
             _emit(queue, db, project, status="downloading", progress_pct=10, stage_message="Скачивание видео по ссылке...")
             assert project.source_url is not None
-            dl = download_from_url(project.source_url, settings.uploads_dir)
+            proxy_row = db.get(AppSetting, "ytdlp_proxy")
+            proxy_val = proxy_row.value if (proxy_row and proxy_row.value) else settings.ytdlp_proxy
+            last_emit_ts = [0.0]
+
+            def _on_dl_progress(pct: float, msg: str) -> None:
+                now = time.monotonic()
+                if now - last_emit_ts[0] < 1.5 and pct < 99.0:
+                    return
+                last_emit_ts[0] = now
+                mapped_pct = min(28, 10 + int(pct * 0.18))
+                _emit(queue, db, project, status="downloading", progress_pct=mapped_pct, stage_message=msg)
+
+            dl = download_from_url(
+                project.source_url,
+                settings.uploads_dir,
+                proxy=proxy_val,
+                progress_callback=_on_dl_progress,
+            )
             project.source_path = str(dl.file_path)
             if not project.title or project.title == "Видео по ссылке":
                 project.title = dl.title[:190]
@@ -336,6 +354,7 @@ def rerender_clip_task(clip_id: str, settings: Settings, queue: TaskQueue | None
 def handle_task_message(message: dict[str, Any], settings: Settings, queue: TaskQueue | None = None) -> None:
     task_type = message.get("type")
     payload = message.get("payload") or {}
+    logger.info("Processing task type=%s payload=%s", task_type, payload)
     if task_type == "process_project":
         process_project_task(str(payload["project_id"]), settings, queue)
     elif task_type == "rerender_clip":

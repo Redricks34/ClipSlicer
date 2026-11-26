@@ -34,6 +34,7 @@ def _build_settings_out(db: Session, settings: Settings) -> SettingsOut:
         llm_model=_read_setting(db, settings, "llm_model", settings.llm_model),
         llm_api_key_set=bool(_read_setting(db, settings, "llm_api_key", settings.llm_api_key)),
         whisper_model=_read_setting(db, settings, "whisper_model", settings.whisper_model),
+        ytdlp_proxy=_read_setting(db, settings, "ytdlp_proxy", settings.ytdlp_proxy),
         youtube_client_id=_read_setting(db, settings, "youtube_client_id", settings.youtube_client_id),
         youtube_redirect_uri=_read_setting(db, settings, "youtube_redirect_uri", settings.youtube_redirect_uri),
         youtube_client_secret_set=bool(

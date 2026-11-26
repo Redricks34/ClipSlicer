@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     whisper_device: str = "auto"
     whisper_compute_type: str = "int8"
 
+    # Downloader / yt-dlp
+    ytdlp_proxy: str = ""
+
     # YouTube OAuth2
     youtube_client_id: str = ""
     youtube_client_secret: str = ""

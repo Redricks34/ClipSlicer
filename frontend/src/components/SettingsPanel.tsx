@@ -13,6 +13,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
   const [llmApiKey, setLlmApiKey] = useState("");
   const [whisperModel, setWhisperModel] = useState("small");
+  const [ytdlpProxy, setYtdlpProxy] = useState("");
 
   const [ytId, setYtId] = useState("");
   const [ytSecret, setYtSecret] = useState("");
@@ -29,6 +30,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
     setLlmModel(settings.llm_model);
     setLlmBaseUrl(settings.llm_base_url);
     setWhisperModel(settings.whisper_model);
+    setYtdlpProxy(settings.ytdlp_proxy || "");
     setYtId(settings.youtube_client_id);
     setYtRedirect(settings.youtube_redirect_uri);
     setTtKey(settings.tiktok_client_key);
@@ -44,6 +46,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
       llm_base_url: llmBaseUrl,
       llm_api_key: llmApiKey,
       whisper_model: whisperModel,
+      ytdlp_proxy: ytdlpProxy,
       youtube_client_id: ytId,
       youtube_client_secret: ytSecret,
       youtube_redirect_uri: ytRedirect,
@@ -134,6 +137,21 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
             placeholder="http://host.docker.internal:11434/v1"
             className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
           />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-xs text-slate-300">
+            Прокси для скачивания видео (yt-dlp / YouTube)
+          </label>
+          <input
+            value={ytdlpProxy}
+            onChange={(e) => setYtdlpProxy(e.target.value)}
+            placeholder="http://host.docker.internal:10808 или socks5://host.docker.internal:10808"
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+          <p className="mt-1 text-[11px] text-slate-500">
+            Укажите локальный HTTP/SOCKS5 порт вашего VPN-клиента на хосте, если YouTube недоступен из Docker напрямую.
+          </p>
         </div>
       </div>
 
