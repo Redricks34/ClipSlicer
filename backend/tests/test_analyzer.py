@@ -66,6 +66,13 @@ def test_download_from_url_invokes_ytdlp(tmp_path: Path) -> None:
     assert captured_opts["proxy"] == "http://host.docker.internal:10808"
     assert any(pct == 50.0 for pct, _ in progress_events)
 
+    import yt_dlp
+    from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
+
+    ffmpeg_loc = Path(captured_opts["ffmpeg_location"])
+    assert ffmpeg_loc.is_file()
+    assert FFmpegPostProcessor(yt_dlp.YoutubeDL({"ffmpeg_location": str(ffmpeg_loc)})).available is True
+
 
 def test_detect_audio_peaks_and_scene_changes(tmp_path: Path) -> None:
     video_path = tmp_path / "source.mp4"

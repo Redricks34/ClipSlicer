@@ -58,7 +58,7 @@ def download_from_url(
 
     uid = uuid.uuid4().hex[:10]
     outtmpl = str(dest_dir / f"{uid}_%(title).50s.%(ext)s")
-    ffmpeg_dir = str(Path(get_ffmpeg_bin()).parent)
+    ffmpeg_bin = str(Path(get_ffmpeg_bin()).resolve())
 
     def _hook(status_dict: dict) -> None:
         if progress_callback is None:
@@ -81,7 +81,7 @@ def download_from_url(
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
-        "ffmpeg_location": ffmpeg_dir,
+        "ffmpeg_location": ffmpeg_bin,
         "socket_timeout": 30,
         "progress_hooks": [_hook],
     }
