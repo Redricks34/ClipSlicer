@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from tests.conftest import create_synthetic_video
 
 
-def test_full_e2e_pipeline_upload_banner_render_and_autopilot(test_settings, tmp_path: Path) -> None:
+def test_full_e2e_pipeline_upload_banner_render_and_autopilot(test_settings, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("app.worker.transcribe_video", lambda *_args, **_kwargs: [])
     reset_engine()
     init_db(test_settings)
     app = create_app(settings_override=test_settings, enable_scheduler=False)
