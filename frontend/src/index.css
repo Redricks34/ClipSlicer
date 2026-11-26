@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@keyframes bannerPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.045); }
+}
+
+@keyframes bannerShimmer {
+  0% { transform: translateX(-140%) skewX(-20deg); }
+  100% { transform: translateX(340%) skewX(-20deg); }
+}
+
+@keyframes bannerBounce {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+@keyframes bannerGlow {
+  0%, 100% { box-shadow: 0 0 12px rgba(34, 211, 238, 0.35); }
+  50% { box-shadow: 0 0 28px rgba(34, 211, 238, 0.8); }
+}
+
+@keyframes bannerMarquee {
+  0%, 100% { transform: translateX(-10px); }
+  50% { transform: translateX(10px); }
+}
+
+.anim-pulse-btn { animation: bannerPulse 1.6s ease-in-out infinite; }
+.anim-shimmer-sweep { animation: bannerShimmer 2.2s linear infinite; }
+.anim-bounce-card { animation: bannerBounce 1.8s ease-in-out infinite; }
+.anim-glow-card { animation: bannerGlow 2.0s ease-in-out infinite; }
+.anim-marquee-text { animation: bannerMarquee 2.4s ease-in-out infinite; }
