@@ -224,34 +224,91 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
         project.height = info.height
         db.commit()
 
-        # 2. Speech recognition
-        _emit(queue, db, project, status="transcribing", progress_pct=30, stage_message="Распознавание речи (Whisper)...")
+        # 2 & 3. Speech recognition + AI / Hybrid highlight analysis
         whisper_row = db.get(AppSetting, "whisper_model")
         whisper_model = whisper_row.value if (whisper_row and whisper_row.value) else settings.whisper_model
-        segments = transcribe_video(
-            src_path,
-            language=project.language,
-            model_name=whisper_model,
-            device=settings.whisper_device,
-            compute_type=settings.whisper_compute_type,
-        )
-        project.transcript_json = [seg.to_dict() for seg in segments]
-        db.commit()
-
-        # 3. AI / Hybrid highlight analysis
-        _emit(queue, db, project, status="analyzing", progress_pct=50, stage_message="ИИ ищет интересные и смешные моменты...")
+        llm_finder = _load_llm_finder(db, settings)
         analyzer = HybridHighlightAnalyzer(
-            llm_finder=_load_llm_finder(db, settings),
+            llm_finder=llm_finder,
             heuristic_finder=HeuristicHighlightFinder(),
         )
-        candidates = analyzer.analyze(
-            video_path=src_path,
-            duration_sec=info.duration_sec,
-            segments=segments,
-            max_clips=project.max_clips,
-            min_clip_sec=project.min_clip_sec,
-            max_clip_sec=project.max_clip_sec,
-        )
+
+        segments: list[SubtitleSegment] = []
+        if llm_finder is None and info.duration_sec > 600.0:
+            # Fast path for long movies/series without cloud LLM: find highlights by audio/scenes first,
+            # then transcribe only the selected clip windows for karaoke subtitles.
+            _emit(queue, db, project, status="analyzing", progress_pct=30, stage_message="Поиск интересных сцен и аудио-пиков...")
+            candidates = analyzer.analyze(
+                video_path=src_path,
+                duration_sec=info.duration_sec,
+                segments=[],
+                max_clips=project.max_clips,
+                min_clip_sec=project.min_clip_sec,
+                max_clip_sec=project.max_clip_sec,
+            )
+            total_cand = max(1, len(candidates))
+            for idx, cand in enumerate(candidates, start=1):
+                pct = 35 + int((idx - 1) / total_cand * 18)
+                _emit(
+                    queue,
+                    db,
+                    project,
+                    status="transcribing",
+                    progress_pct=pct,
+                    stage_message=f"Распознавание речи для клипа {idx} из {total_cand}...",
+                )
+                clip_segs = transcribe_video(
+                    src_path,
+                    language=project.language,
+                    model_name=whisper_model,
+                    device=settings.whisper_device,
+                    compute_type=settings.whisper_compute_type,
+                    start_time=cand.start_time,
+                    end_time=cand.end_time,
+                )
+                segments.extend(clip_segs)
+            project.transcript_json = [seg.to_dict() for seg in segments]
+            db.commit()
+        else:
+            _emit(queue, db, project, status="transcribing", progress_pct=30, stage_message="Распознавание речи (Whisper)...")
+            last_asr_emit = [0.0]
+
+            def _on_asr_progress(done_sec: float, total_sec: float) -> None:
+                now = time.monotonic()
+                if now - last_asr_emit[0] < 1.5:
+                    return
+                last_asr_emit[0] = now
+                ratio = (done_sec / total_sec) if total_sec > 0 else 0.0
+                pct = min(48, 30 + int(ratio * 18))
+                _emit(
+                    queue,
+                    db,
+                    project,
+                    status="transcribing",
+                    progress_pct=pct,
+                    stage_message=f"Распознавание речи: {int(done_sec)} / {int(total_sec)} сек...",
+                )
+
+            segments = transcribe_video(
+                src_path,
+                language=project.language,
+                model_name=whisper_model,
+                device=settings.whisper_device,
+                compute_type=settings.whisper_compute_type,
+                progress_callback=_on_asr_progress,
+            )
+            project.transcript_json = [seg.to_dict() for seg in segments]
+            db.commit()
+
+            _emit(queue, db, project, status="analyzing", progress_pct=50, stage_message="ИИ ищет интересные и смешные моменты...")
+            candidates = analyzer.analyze(
+                video_path=src_path,
+                duration_sec=info.duration_sec,
+                segments=segments,
+                max_clips=project.max_clips,
+                min_clip_sec=project.min_clip_sec,
+                max_clip_sec=project.max_clip_sec,
+            )
 
         # Replace existing clips if reprocessing
         for old_clip in list(project.clips):

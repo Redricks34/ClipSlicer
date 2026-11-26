@@ -4,6 +4,7 @@ import asyncio
 import json
 import shutil
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
@@ -168,9 +169,16 @@ def delete_project(
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
+    source_path = Path(project.source_path) if project.source_path else None
     db.delete(project)
     db.commit()
     shutil.rmtree(settings.clips_dir / project_id, ignore_errors=True)
+    if source_path and source_path.exists():
+        try:
+            source_path.resolve().relative_to(settings.uploads_dir.resolve())
+            source_path.unlink(missing_ok=True)
+        except ValueError:
+            pass
 
 
 @router.get("/{project_id}/events")

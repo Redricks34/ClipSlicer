@@ -8,7 +8,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from app.services.ffmpeg_utils import get_ffmpeg_bin, probe_video
+from app.services.ffmpeg_utils import get_ffmpeg_bin, probe_video, subprocess_window_kwargs
 
 ALLOWED_BANNER_EXTENSIONS = {".mp4", ".webm", ".mov", ".gif", ".png", ".webp"}
 SUPPORTED_EFFECTS = ("pulse", "shimmer", "glow", "marquee", "bounce")
@@ -303,6 +303,7 @@ def generate_animated_banner(
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        **subprocess_window_kwargs(),
     )
     assert proc.stdin is not None
     try:

@@ -11,7 +11,7 @@ import cv2
 import httpx
 import numpy as np
 
-from app.services.ffmpeg_utils import get_ffmpeg_bin
+from app.services.ffmpeg_utils import get_ffmpeg_bin, subprocess_window_kwargs
 from app.services.subtitles import SubtitleSegment
 
 logger = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ def detect_audio_peaks(video_path: Path | str, window_sec: float = 1.0) -> list[
         "s16le",
         "-",
     ]
-    proc = subprocess.run(cmd, capture_output=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, check=False, **subprocess_window_kwargs())
     raw = proc.stdout
     if not raw or len(raw) < 2:
         return []
@@ -127,15 +127,20 @@ def detect_scene_changes(
         return []
     try:
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 24.0)
-        step = max(1, int(round(fps / max(0.5, sample_fps))))
+        total_frames = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+        est_duration = (total_frames / fps) if (fps > 0 and total_frames > 0) else 0.0
+        eff_sample_fps = 0.5 if est_duration > 600.0 else sample_fps
+        step = max(1, int(round(fps / max(0.25, eff_sample_fps))))
         prev_gray: np.ndarray | None = None
         scene_times: list[float] = []
         frame_idx = 0
         while True:
-            ret, frame = cap.read()
-            if not ret:
+            if not cap.grab():
                 break
             if frame_idx % step == 0:
+                ret, frame = cap.retrieve()
+                if not ret:
+                    break
                 small = cv2.resize(frame, (160, 90))
                 gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
                 if prev_gray is not None:

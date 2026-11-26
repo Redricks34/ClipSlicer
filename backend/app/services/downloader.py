@@ -57,7 +57,7 @@ def download_from_url(
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     uid = uuid.uuid4().hex[:10]
-    outtmpl = str(dest_dir / f"{uid}_%(title).50s.%(ext)s")
+    outtmpl = str(dest_dir / f"{uid}.%(ext)s")
     ffmpeg_bin = str(Path(get_ffmpeg_bin()).resolve())
 
     def _hook(status_dict: dict) -> None:
@@ -81,6 +81,7 @@ def download_from_url(
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,
         "ffmpeg_location": ffmpeg_bin,
         "socket_timeout": 30,
         "progress_hooks": [_hook],
@@ -97,7 +98,7 @@ def download_from_url(
             file_path = Path(requested[0]["filepath"])
         if file_path is None or not file_path.exists():
             # Fallback to searching directory by prefix
-            matches = sorted(dest_dir.glob(f"{uid}_*"))
+            matches = sorted(dest_dir.glob(f"{uid}*"))
             if matches:
                 file_path = matches[0]
         if file_path is None or not file_path.exists():
@@ -113,8 +114,7 @@ def save_uploaded_video(src_file, filename: str, target_dir: Path | str) -> Down
     ext = Path(filename).suffix.lower() or ".mp4"
     if ext not in {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}:
         raise ValueError(f"Unsupported video format: {ext}")
-    stem = _sanitize_stem(Path(filename).stem)
-    out_path = dest_dir / f"{uuid.uuid4().hex[:10]}_{stem}{ext}"
+    out_path = dest_dir / f"{uuid.uuid4().hex[:10]}{ext}"
     with out_path.open("wb") as out:
         shutil.copyfileobj(src_file, out, length=1024 * 1024)
     return DownloadResult(file_path=out_path, title=Path(filename).stem or "Загруженное видео")

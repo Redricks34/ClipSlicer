@@ -180,6 +180,8 @@ def main(argv: list[str] | None = None) -> None:
 
     # Configure environment BEFORE importing app.main so module-level create_app()
     # does not touch any relative ./storage folder in the current working directory.
+    os.environ["PYTHONUTF8"] = "1"
+    os.environ["PYTHONIOENCODING"] = "utf-8"
     os.environ["APP_SECRET_KEY"] = secret_key
     os.environ["STORAGE_DIR"] = str(paths.storage_dir)
     os.environ["DATABASE_URL"] = f"sqlite:///{paths.db_file.as_posix()}"

@@ -4,7 +4,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.services.ffmpeg_utils import get_ffmpeg_bin, probe_video
+from app.services.ffmpeg_utils import get_ffmpeg_bin, probe_video, subprocess_text_kwargs
 from app.services.reframer import compute_smart_crop_x, track_subject_x_positions
 
 
@@ -151,7 +151,8 @@ def render_clip(opts: RenderOptions) -> Path:
 
     cwd = str(opts.ass_path.parent.resolve()) if opts.ass_path else None
     cmd = build_ffmpeg_command(opts, has_audio=info.has_audio)
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, cwd=cwd, **subprocess_text_kwargs())
     if proc.returncode != 0 or not opts.output_path.exists():
-        raise RuntimeError(f"FFmpeg render failed (code {proc.returncode}): {proc.stderr[-1500:]}")
+        err_tail = (proc.stderr or "")[-1500:]
+        raise RuntimeError(f"FFmpeg render failed (code {proc.returncode}): {err_tail}")
     return opts.output_path

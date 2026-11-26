@@ -1,14 +1,35 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import cv2
 import imageio_ffmpeg
+
+
+def subprocess_window_kwargs() -> dict[str, Any]:
+    """Hide console windows for spawned FFmpeg/child processes on Windows."""
+    if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+def subprocess_text_kwargs() -> dict[str, Any]:
+    """Force UTF-8 decoding with replacement to prevent cp1251 crashes on Windows."""
+    return {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "check": False,
+        **subprocess_window_kwargs(),
+    }
 
 
 @dataclass(slots=True)
@@ -67,8 +88,8 @@ def probe_video(video_path: Path | str) -> VideoInfo:
             "-show_format",
             str(path),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode == 0 and proc.stdout.strip():
+        proc = subprocess.run(cmd, **subprocess_text_kwargs())
+        if proc.returncode == 0 and (proc.stdout or "").strip():
             data = json.loads(proc.stdout)
             streams = data.get("streams", [])
             v_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
@@ -91,8 +112,9 @@ def probe_video(video_path: Path | str) -> VideoInfo:
 
     # Fallback: OpenCV + ffmpeg -i (works seamlessly on Windows with imageio-ffmpeg)
     ffmpeg = get_ffmpeg_bin()
-    proc = subprocess.run([ffmpeg, "-i", str(path)], capture_output=True, text=True, check=False)
-    duration_ff, has_audio = _parse_ffmpeg_duration_and_audio(proc.stderr)
+    proc = subprocess.run([ffmpeg, "-i", str(path)], **subprocess_text_kwargs())
+    stderr_text = proc.stderr or ""
+    duration_ff, has_audio = _parse_ffmpeg_duration_and_audio(stderr_text)
 
     cap = cv2.VideoCapture(str(path))
     try:
@@ -108,7 +130,7 @@ def probe_video(video_path: Path | str) -> VideoInfo:
 
     # Parse dimensions from ffmpeg stderr if OpenCV returned 0 (e.g. some WebM alpha streams)
     if width == 0 or height == 0:
-        dim_match = re.search(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})", proc.stderr)
+        dim_match = re.search(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})", stderr_text)
         if dim_match:
             width = int(dim_match.group(1))
             height = int(dim_match.group(2))
@@ -143,7 +165,7 @@ def extract_thumbnail(video_path: Path | str, output_path: Path | str, time_sec:
         "3",
         str(out),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, **subprocess_text_kwargs())
     if proc.returncode != 0 or not out.exists():
-        raise RuntimeError(f"Failed to extract thumbnail: {proc.stderr}")
+        raise RuntimeError(f"Failed to extract thumbnail: {proc.stderr or ''}")
     return out
