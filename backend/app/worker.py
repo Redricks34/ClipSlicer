@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import shutil
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -189,32 +193,74 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
             logger.warning("Project %s not found in worker DB (%s)", project_id, settings.database_url)
             return
 
-        # 1. Download if URL source
+        # 1. Download if URL source (reuse already-cached local download if available)
         if project.source_type == "url" and not project.source_path:
-            _emit(queue, db, project, status="downloading", progress_pct=10, stage_message="Скачивание видео по ссылке...")
             assert project.source_url is not None
-            proxy_row = db.get(AppSetting, "ytdlp_proxy")
-            proxy_val = proxy_row.value if (proxy_row and proxy_row.value) else settings.ytdlp_proxy
-            last_emit_ts = [0.0]
+            reused = False
+            cached_candidates = db.scalars(
+                select(Project)
+                .where(
+                    Project.source_url == project.source_url,
+                    Project.id != project.id,
+                    Project.source_path.is_not(None),
+                )
+                .order_by(Project.created_at.desc())
+            ).all()
+            for cached in cached_candidates:
+                if not cached.source_path:
+                    continue
+                cached_file = Path(cached.source_path)
+                if cached_file.is_file() and cached_file.stat().st_size > 1024:
+                    settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+                    reused_path = (
+                        settings.uploads_dir / f"{uuid.uuid4().hex[:10]}{cached_file.suffix or '.mp4'}"
+                    )
+                    try:
+                        os.link(cached_file, reused_path)
+                    except OSError:
+                        shutil.copy2(cached_file, reused_path)
+                    project.source_path = str(reused_path)
+                    if (
+                        (not project.title or project.title == "Видео по ссылке")
+                        and cached.title
+                        and cached.title != "Видео по ссылке"
+                    ):
+                        project.title = cached.title[:190]
+                    db.commit()
+                    reused = True
+                    break
 
-            def _on_dl_progress(pct: float, msg: str) -> None:
-                now = time.monotonic()
-                if now - last_emit_ts[0] < 1.5 and pct < 99.0:
-                    return
-                last_emit_ts[0] = now
-                mapped_pct = min(28, 10 + int(pct * 0.18))
-                _emit(queue, db, project, status="downloading", progress_pct=mapped_pct, stage_message=msg)
+            if not reused:
+                _emit(
+                    queue,
+                    db,
+                    project,
+                    status="downloading",
+                    progress_pct=10,
+                    stage_message="Скачивание видео по ссылке...",
+                )
+                proxy_row = db.get(AppSetting, "ytdlp_proxy")
+                proxy_val = proxy_row.value if (proxy_row and proxy_row.value) else settings.ytdlp_proxy
+                last_emit_ts = [0.0]
 
-            dl = download_from_url(
-                project.source_url,
-                settings.uploads_dir,
-                proxy=proxy_val,
-                progress_callback=_on_dl_progress,
-            )
-            project.source_path = str(dl.file_path)
-            if not project.title or project.title == "Видео по ссылке":
-                project.title = dl.title[:190]
-            db.commit()
+                def _on_dl_progress(pct: float, msg: str) -> None:
+                    now = time.monotonic()
+                    if now - last_emit_ts[0] < 1.5 and pct < 99.0:
+                        return
+                    last_emit_ts[0] = now
+                    mapped_pct = min(28, 10 + int(pct * 0.18))
+                    _emit(queue, db, project, status="downloading", progress_pct=mapped_pct, stage_message=msg)
+
+                dl = download_from_url(
+                    project.source_url,
+                    settings.uploads_dir,
+                    proxy=proxy_val,
+                    progress_callback=_on_dl_progress,
+                )
+                project.source_path = str(dl.file_path)
+                if not project.title or project.title == "Видео по ссылке":
+                    project.title = dl.title[:190]
+                db.commit()
 
         assert project.source_path is not None
         src_path = Path(project.source_path)

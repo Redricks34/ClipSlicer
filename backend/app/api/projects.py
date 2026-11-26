@@ -174,11 +174,17 @@ def delete_project(
     db.commit()
     shutil.rmtree(settings.clips_dir / project_id, ignore_errors=True)
     if source_path and source_path.exists():
-        try:
-            source_path.resolve().relative_to(settings.uploads_dir.resolve())
-            source_path.unlink(missing_ok=True)
-        except ValueError:
-            pass
+        other_ref = db.scalar(
+            select(Project.id)
+            .where(Project.source_path == str(source_path), Project.id != project_id)
+            .limit(1)
+        )
+        if other_ref is None:
+            try:
+                source_path.resolve().relative_to(settings.uploads_dir.resolve())
+                source_path.unlink(missing_ok=True)
+            except ValueError:
+                pass
 
 
 @router.get("/{project_id}/events")

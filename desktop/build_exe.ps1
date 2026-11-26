@@ -10,6 +10,8 @@ if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
 Pop-Location
 
 Write-Host "2/3 Running PyInstaller onefile build..." -ForegroundColor Cyan
+Stop-Process -Name AutoTTVideo -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 600
 & "$Root\backend\.venv\Scripts\pyinstaller.exe" --clean --noconfirm "$Root\desktop\AutoTTVideo.spec"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

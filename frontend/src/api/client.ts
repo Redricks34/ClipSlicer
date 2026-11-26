@@ -53,6 +53,7 @@ export const api = {
 
   listProjects: () => request<Project[]>("/projects"),
   getProject: (id: string) => request<Project>(`/projects/${id}`),
+  startProject: (id: string) => request<Project>(`/projects/${id}/start`, { method: "POST" }),
   deleteProject: (id: string) => request<void>(`/projects/${id}`, { method: "DELETE" }),
   createProjectFromUrl: (body: {
     title: string;

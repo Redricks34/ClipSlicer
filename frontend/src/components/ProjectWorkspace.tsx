@@ -9,6 +9,7 @@ interface ProjectWorkspaceProps {
   banners: Banner[];
   accounts: SocialAccount[];
   onRefreshProjects: () => Promise<void>;
+  onRetryProject?: (id: string) => Promise<void>;
   onDeleteProject: (id: string) => Promise<void>;
   onUpdateClip: (clipId: string, body: Partial<Clip>) => Promise<Clip>;
   onRerenderClip: (clipId: string) => Promise<Clip>;
@@ -20,6 +21,7 @@ export function ProjectWorkspace({
   banners,
   accounts,
   onRefreshProjects,
+  onRetryProject,
   onDeleteProject,
   onUpdateClip,
   onRerenderClip,
@@ -43,10 +45,11 @@ export function ProjectWorkspace({
   const [draftSubs, setDraftSubs] = useState<SubtitleSegment[]>([]);
 
   useEffect(() => {
-    if (!selectedProject && projects[0]) {
+    const stillExists = projects.some((p) => p.id === selectedProjectId);
+    if ((!selectedProject || !stillExists) && projects[0]) {
       setSelectedProjectId(projects[0].id);
     }
-  }, [projects, selectedProject]);
+  }, [projects, selectedProject, selectedProjectId]);
 
   useEffect(() => {
     if (!selectedClip) return;
@@ -154,7 +157,19 @@ export function ProjectWorkspace({
                 />
               </div>
               {selectedProject.error_message && (
-                <div className="mt-2 text-xs text-rose-300">{selectedProject.error_message}</div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-300">
+                  <span>{selectedProject.error_message}</span>
+                  {selectedProject.status === "failed" && onRetryProject && (
+                    <button
+                      type="button"
+                      onClick={() => void onRetryProject(selectedProject.id)}
+                      className="flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1 font-medium text-rose-100 hover:bg-rose-500/30"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Повторить обработку
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

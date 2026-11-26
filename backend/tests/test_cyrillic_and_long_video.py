@@ -75,17 +75,27 @@ def test_download_from_url_uses_ascii_disk_filename(tmp_path: Path) -> None:
 def test_transcribe_video_supports_window_slice_and_progress(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from app.services.transcriber import transcribe_video
+    import numpy as np
+    from app.services.transcriber import _decode_audio_pcm16k, transcribe_video
 
     vid = tmp_path / "long_show.mp4"
     create_synthetic_video(vid, duration_sec=4.0)
 
-    seen_calls: list[str] = []
+    pcm = _decode_audio_pcm16k(vid, start_time=1.5, end_time=3.5)
+    assert isinstance(pcm, np.ndarray)
+    assert pcm.ndim == 1
+    assert pcm.dtype == np.float32
+    assert 28000 <= pcm.size <= 36000
+    assert float(np.max(np.abs(pcm))) <= 1.0
+
+    seen_calls: list[np.ndarray] = []
     progress_calls: list[tuple[float, float]] = []
 
     class FakeModel:
-        def transcribe(self, audio_path, **_kwargs):
-            seen_calls.append(str(audio_path))
+        def transcribe(self, audio_input, **_kwargs):
+            assert isinstance(audio_input, np.ndarray)
+            assert audio_input.dtype == np.float32
+            seen_calls.append(audio_input)
             segs = [
                 SimpleNamespace(
                     start=0.2,
@@ -102,6 +112,10 @@ def test_transcribe_video_supports_window_slice_and_progress(tmp_path: Path) -> 
     with (
         patch("app.services.transcriber.WHISPER_AVAILABLE", True),
         patch("app.services.transcriber._load_whisper_model", return_value=FakeModel()),
+        patch(
+            "faster_whisper.audio.decode_audio",
+            side_effect=AssertionError("decode_audio must not be called"),
+        ),
     ):
         segs = transcribe_video(
             vid,
@@ -111,12 +125,92 @@ def test_transcribe_video_supports_window_slice_and_progress(tmp_path: Path) -> 
         )
 
     assert len(seen_calls) == 1
-    assert seen_calls[0].endswith(".wav")
-    assert not Path(seen_calls[0]).exists()  # temp wav cleaned up
     assert len(segs) == 1
     assert segs[0].start == 1.7  # shifted by +1.5s
     assert segs[0].end == 2.7
     assert progress_calls == [(1.2, 2.0)]
+
+
+def test_worker_reuses_cached_url_video_and_safe_delete(test_settings, tmp_path: Path) -> None:
+    from app.database import get_session_factory
+    from app.models import Project
+    from app.services.subtitles import SubtitleSegment
+    from app.worker import process_project_task
+
+    reset_engine()
+    init_db(test_settings)
+    app = create_app(settings_override=test_settings, enable_scheduler=False)
+
+    test_settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    cached_src = test_settings.uploads_dir / "cached_orig.mp4"
+    create_synthetic_video(cached_src, duration_sec=6.0)
+    assert cached_src.stat().st_size > 1024
+
+    url = "https://www.youtube.com/watch?v=_yIbKw1z_D0"
+    db = get_session_factory(test_settings)()
+    try:
+        failed_proj = Project(
+            id="proj-failed-1",
+            title="Интерны",
+            source_type="url",
+            source_url=url,
+            source_path=str(cached_src),
+            status="failed",
+            progress_pct=100,
+        )
+        new_proj = Project(
+            id="proj-new-2",
+            title="Видео по ссылке",
+            source_type="url",
+            source_url=url,
+            source_path=None,
+            crop_mode="cinema_blur",
+            subtitle_preset="clean_white",
+            language="ru",
+            max_clips=1,
+            min_clip_sec=2,
+            max_clip_sec=5,
+            status="queued",
+            progress_pct=5,
+        )
+        db.add_all([failed_proj, new_proj])
+        db.commit()
+    finally:
+        db.close()
+
+    try:
+        with (
+            patch(
+                "app.worker.download_from_url",
+                side_effect=AssertionError("Should reuse cached local video"),
+            ),
+            patch(
+                "app.worker.transcribe_video",
+                return_value=[SubtitleSegment(start=0.2, end=1.2, text="Привет мир", words=[])],
+            ),
+        ):
+            process_project_task("proj-new-2", test_settings, queue=None)
+
+        db2 = get_session_factory(test_settings)()
+        try:
+            refreshed = db2.get(Project, "proj-new-2")
+            assert refreshed is not None
+            assert refreshed.status == "completed"
+            assert refreshed.title == "Интерны"
+            assert refreshed.source_path is not None
+            reused_path = Path(refreshed.source_path)
+            assert reused_path.exists()
+            assert len(refreshed.clips) >= 1
+        finally:
+            db2.close()
+
+        with TestClient(app) as client:
+            del_resp = client.delete("/api/v1/projects/proj-failed-1")
+            assert del_resp.status_code == 204
+
+        assert reused_path.exists()
+    finally:
+        reset_engine()
 
 
 def test_delete_project_removes_source_upload_file(test_settings, tmp_path: Path) -> None:

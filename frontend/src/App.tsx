@@ -52,6 +52,14 @@ export default function App() {
     setProjects(p);
   }, []);
 
+  useEffect(() => {
+    if (tab !== "projects") return;
+    const timer = window.setInterval(() => {
+      void refreshProjects().catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [tab, refreshProjects]);
+
   const handleGenerateBanner = async (payload: BannerGeneratePayload) => {
     await api.generateBanner(payload);
     setBanners(await api.listBanners());
@@ -118,6 +126,10 @@ export default function App() {
               banners={banners}
               accounts={accounts}
               onRefreshProjects={refreshProjects}
+              onRetryProject={async (id) => {
+                await api.startProject(id);
+                await refreshProjects();
+              }}
               onDeleteProject={async (id) => {
                 await api.deleteProject(id);
                 await refreshProjects();
