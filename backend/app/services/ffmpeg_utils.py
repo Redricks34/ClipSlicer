@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,37 @@ def get_ffmpeg_bin() -> str:
 def get_ffprobe_bin() -> str | None:
     """Return path to ffprobe if installed on the system."""
     return shutil.which("ffprobe")
+
+
+@lru_cache(maxsize=1)
+def detect_gpu_encoder() -> str | None:
+    """Probe available hardware H.264 encoder (NVENC / QSV / AMF / MediaFoundation)."""
+    ffmpeg = get_ffmpeg_bin()
+    for encoder in ("h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"):
+        cmd = [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=256x256:d=0.1",
+            "-frames:v",
+            "2",
+            "-c:v",
+            encoder,
+            "-f",
+            "null",
+            "-",
+        ]
+        try:
+            proc = subprocess.run(cmd, timeout=8, **subprocess_text_kwargs())
+            if proc.returncode == 0:
+                return encoder
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
 
 
 def escape_ffmpeg_filter_path(path: Path | str) -> str:

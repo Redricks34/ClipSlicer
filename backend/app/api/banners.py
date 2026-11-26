@@ -17,6 +17,7 @@ from app.schemas import BannerGenerateRequest, BannerOut, BannerUpdateRequest
 from app.services.banner_engine import (
     ALLOWED_BANNER_EXTENSIONS,
     BannerGeneratorConfig,
+    BannerLayerConfig,
     generate_animated_banner,
     validate_and_inspect_banner,
 )
@@ -55,6 +56,56 @@ def generate_banner(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid logo image: {exc}") from exc
 
+    layer_configs: list[BannerLayerConfig] = []
+    stored_layers: list[dict] = []
+    for idx, layer in enumerate(body.layers):
+        layer_path: Path | None = None
+        if layer.image_base64:
+            raw_b64 = layer.image_base64.split(",", 1)[-1]
+            try:
+                img_bytes = base64.b64decode(raw_b64)
+                layer_path = banner_dir / f"layer_{idx}.png"
+                layer_path.write_bytes(img_bytes)
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid layer image: {exc}") from exc
+        elif layer.image_url and layer.image_url.startswith("/media/"):
+            rel = layer.image_url.removeprefix("/media/").lstrip("/")
+            candidate = (settings.storage_path / rel).resolve()
+            try:
+                candidate.relative_to(settings.banners_dir.resolve())
+                if candidate.is_file():
+                    layer_path = banner_dir / f"layer_{idx}.png"
+                    shutil.copy2(candidate, layer_path)
+            except ValueError:
+                layer_path = None
+        if layer_path is None:
+            continue
+
+        layer_configs.append(
+            BannerLayerConfig(
+                id=layer.id,
+                name=layer.name,
+                image_path=str(layer_path),
+                x_pct=layer.x_pct,
+                y_pct=layer.y_pct,
+                scale_pct=layer.scale_pct,
+                opacity=layer.opacity,
+                animation=layer.animation,
+            )
+        )
+        stored_layers.append(
+            {
+                "id": layer.id,
+                "name": layer.name,
+                "image_url": f"/media/banners/{banner_id}/{layer_path.name}",
+                "x_pct": layer.x_pct,
+                "y_pct": layer.y_pct,
+                "scale_pct": layer.scale_pct,
+                "opacity": layer.opacity,
+                "animation": layer.animation,
+            }
+        )
+
     cfg = BannerGeneratorConfig(
         brand_name=body.brand_name,
         headline=body.headline,
@@ -68,15 +119,23 @@ def generate_banner(
         width=body.width,
         height=body.height,
         top_margin=body.top_margin,
+        placement_x=body.placement_x,
         opacity=body.opacity,
         duration_sec=body.duration_sec,
         fps=body.fps,
         logo_path=logo_path,
+        show_background=body.show_background,
+        show_cta=body.show_cta,
+        border_radius=body.border_radius,
+        layers=layer_configs,
     )
 
     video_path = banner_dir / "banner.webm"
     preview_path = banner_dir / "preview.png"
     generate_animated_banner(cfg, output_video_path=video_path, output_preview_path=preview_path)
+
+    cfg_dump = body.model_dump(exclude={"logo_base64", "layers"})
+    cfg_dump["layers"] = stored_layers
 
     banner = Banner(
         id=banner_id,
@@ -88,8 +147,9 @@ def generate_banner(
         width=body.width,
         height=body.height,
         top_margin=body.top_margin,
+        placement_x=body.placement_x,
         opacity=body.opacity,
-        config_json=body.model_dump(exclude={"logo_base64"}),
+        config_json=cfg_dump,
     )
     db.add(banner)
     db.commit()
@@ -104,6 +164,7 @@ def upload_banner(
     width: int = Form(980),
     height: int = Form(170),
     top_margin: int = Form(64),
+    placement_x: int | None = Form(None),
     opacity: float = Form(0.96),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
@@ -144,6 +205,7 @@ def upload_banner(
         width=width or src_w,
         height=height or src_h,
         top_margin=top_margin,
+        placement_x=placement_x,
         opacity=opacity,
         config_json={"source_width": src_w, "source_height": src_h},
     )

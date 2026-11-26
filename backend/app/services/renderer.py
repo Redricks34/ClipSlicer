@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+import logging
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from app.services.ffmpeg_utils import get_ffmpeg_bin, probe_video, subprocess_text_kwargs
+from app.services.ffmpeg_utils import (
+    detect_gpu_encoder,
+    get_ffmpeg_bin,
+    probe_video,
+    subprocess_text_kwargs,
+)
 from app.services.reframer import compute_smart_crop_x, track_subject_x_positions
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -20,10 +28,12 @@ class RenderOptions:
     banner_width: int = 980
     banner_height: int = 170
     banner_top_margin: int = 64
+    banner_x: int | None = None
     banner_opacity: float = 0.96
     ass_path: Path | None = None
     ass_filename: str | None = None
     smart_crop_x: int | None = None
+    render_device: str = "cpu"  # cpu | gpu
 
 
 def _banner_input_args(banner_path: Path, banner_mime: str) -> list[str]:
@@ -86,15 +96,17 @@ def build_ffmpeg_command(opts: RenderOptions, *, has_audio: bool = True) -> list
 
     current_label = "base"
 
-    # Top animated banner overlay (ALWAYS at top safe zone y=banner_top_margin)
+    # Banner overlay at configurable position across the 1080x1920 screen
     if has_banner:
         alpha = max(0.1, min(1.0, opts.banner_opacity))
+        x_expr = f"{max(0, min(1080, opts.banner_x))}" if opts.banner_x is not None else "(W-w)/2"
+        y_pos = max(0, min(1880, opts.banner_top_margin))
         filters.append(
             f"[1:v]scale={opts.banner_width}:{opts.banner_height}:force_original_aspect_ratio=decrease,"
             f"format=rgba,colorchannelmixer=aa={alpha:.2f}[ban]"
         )
         filters.append(
-            f"[{current_label}][ban]overlay=(W-w)/2:{opts.banner_top_margin}:shortest=1[with_banner]"
+            f"[{current_label}][ban]overlay={x_expr}:{y_pos}:shortest=1[with_banner]"
         )
         current_label = "with_banner"
 
@@ -111,24 +123,32 @@ def build_ffmpeg_command(opts: RenderOptions, *, has_audio: bool = True) -> list
     else:
         cmd.append("-an")
 
+    video_codec_args = _select_video_codec_args(opts.render_device)
     cmd.extend(
         [
             "-t",
             f"{duration:.3f}",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "21",
-            "-pix_fmt",
-            "yuv420p",
+            *video_codec_args,
             "-movflags",
             "+faststart",
             str(opts.output_path.resolve()),
         ]
     )
     return cmd
+
+
+def _select_video_codec_args(render_device: str) -> list[str]:
+    if render_device == "gpu":
+        gpu_enc = detect_gpu_encoder()
+        if gpu_enc == "h264_nvenc":
+            return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22", "-pix_fmt", "yuv420p"]
+        if gpu_enc == "h264_qsv":
+            return ["-c:v", "h264_qsv", "-global_quality", "22", "-pix_fmt", "nv12"]
+        if gpu_enc == "h264_amf":
+            return ["-c:v", "h264_amf", "-rc", "cqp", "-qp_i", "22", "-qp_p", "22", "-pix_fmt", "yuv420p"]
+        if gpu_enc == "h264_mf":
+            return ["-c:v", "h264_mf", "-b:v", "6M", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]
 
 
 def render_clip(opts: RenderOptions) -> Path:
@@ -152,6 +172,12 @@ def render_clip(opts: RenderOptions) -> Path:
     cwd = str(opts.ass_path.parent.resolve()) if opts.ass_path else None
     cmd = build_ffmpeg_command(opts, has_audio=info.has_audio)
     proc = subprocess.run(cmd, cwd=cwd, **subprocess_text_kwargs())
+    if (proc.returncode != 0 or not opts.output_path.exists()) and opts.render_device == "gpu":
+        logger.warning("GPU FFmpeg render failed (code=%s); falling back to CPU libx264", proc.returncode)
+        cpu_opts = replace(opts, render_device="cpu")
+        cmd_cpu = build_ffmpeg_command(cpu_opts, has_audio=info.has_audio)
+        proc = subprocess.run(cmd_cpu, cwd=cwd, **subprocess_text_kwargs())
+
     if proc.returncode != 0 or not opts.output_path.exists():
         err_tail = (proc.stderr or "")[-1500:]
         raise RuntimeError(f"FFmpeg render failed (code {proc.returncode}): {err_tail}")

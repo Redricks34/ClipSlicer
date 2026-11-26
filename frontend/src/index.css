@@ -1,5 +1,20 @@
 @import "tailwindcss";
 
+:root {
+  --bg-canvas: #09090b;
+  --bg-surface: #121215;
+  --bg-elevated: #18181b;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: #f4f4f5;
+  color-scheme: dark;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
 @keyframes bannerPulse {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.045); }
@@ -16,8 +31,8 @@
 }
 
 @keyframes bannerGlow {
-  0%, 100% { box-shadow: 0 0 12px rgba(34, 211, 238, 0.35); }
-  50% { box-shadow: 0 0 28px rgba(34, 211, 238, 0.8); }
+  0%, 100% { box-shadow: 0 0 12px rgba(244, 244, 245, 0.18); }
+  50% { box-shadow: 0 0 28px rgba(244, 244, 245, 0.42); }
 }
 
 @keyframes bannerMarquee {
@@ -25,8 +40,71 @@
   50% { transform: translateX(10px); }
 }
 
+@keyframes layerFloat {
+  0%, 100% { transform: translate(-50%, -50%) translateY(0px); }
+  50% { transform: translate(-50%, -50%) translateY(-6px); }
+}
+
+@keyframes layerPulse {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); }
+  50% { transform: translate(-50%, -50%) scale(1.09); }
+}
+
+@keyframes layerSpin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes layerSwing {
+  0%, 100% { transform: translate(-50%, -50%) rotate(-10deg); }
+  50% { transform: translate(-50%, -50%) rotate(10deg); }
+}
+
+@keyframes layerSlideIn {
+  0%, 100% { transform: translate(-50%, -50%) translateX(-7px); }
+  50% { transform: translate(-50%, -50%) translateX(7px); }
+}
+
+@keyframes layerShake {
+  0%, 100% { transform: translate(-50%, -50%) translate(0px, 0px); }
+  25% { transform: translate(-50%, -50%) translate(-3px, 2px); }
+  50% { transform: translate(-50%, -50%) translate(3px, -2px); }
+  75% { transform: translate(-50%, -50%) translate(-2px, -2px); }
+}
+
+@keyframes layerBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
 .anim-pulse-btn { animation: bannerPulse 1.6s ease-in-out infinite; }
 .anim-shimmer-sweep { animation: bannerShimmer 2.2s linear infinite; }
 .anim-bounce-card { animation: bannerBounce 1.8s ease-in-out infinite; }
 .anim-glow-card { animation: bannerGlow 2.0s ease-in-out infinite; }
 .anim-marquee-text { animation: bannerMarquee 2.4s ease-in-out infinite; }
+
+.layer-anim-float { animation: layerFloat 2.4s ease-in-out infinite; }
+.layer-anim-pulse { animation: layerPulse 1.8s ease-in-out infinite; }
+.layer-anim-spin { animation: layerSpin 3.0s linear infinite; }
+.layer-anim-swing { animation: layerSwing 2.2s ease-in-out infinite; }
+.layer-anim-slide_in { animation: layerSlideIn 2.2s ease-in-out infinite; }
+.layer-anim-shake { animation: layerShake 0.8s linear infinite; }
+.layer-anim-blink { animation: layerBlink 1.5s ease-in-out infinite; }
+.layer-anim-none { transform: translate(-50%, -50%); }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-pulse-btn,
+  .anim-shimmer-sweep,
+  .anim-bounce-card,
+  .anim-glow-card,
+  .anim-marquee-text,
+  .layer-anim-float,
+  .layer-anim-pulse,
+  .layer-anim-spin,
+  .layer-anim-swing,
+  .layer-anim-slide_in,
+  .layer-anim-shake,
+  .layer-anim-blink {
+    animation: none !important;
+  }
+}

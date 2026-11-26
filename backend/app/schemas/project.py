@@ -14,6 +14,9 @@ class ProjectFromUrlRequest(BaseModel):
     crop_mode: str = Field(default="cinema_blur", pattern="^(cinema_blur|cinema_dark|smart_crop)$")
     subtitle_preset: str = "viral_yellow"
     language: str = "auto"
+    slicing_mode: str = Field(default="blocks", pattern="^(blocks|single)$")
+    block_duration_sec: int = Field(default=180, ge=30, le=600)
+    part_duration_sec: int = Field(default=30, ge=5, le=120)
     max_clips: int = Field(default=5, ge=1, le=20)
     min_clip_sec: int = Field(default=15, ge=2, le=120)
     max_clip_sec: int = Field(default=60, ge=4, le=180)
@@ -40,6 +43,9 @@ class ProjectOut(BaseModel):
     crop_mode: str
     subtitle_preset: str
     language: str
+    slicing_mode: str
+    block_duration_sec: int
+    part_duration_sec: int
     max_clips: int
     min_clip_sec: int
     max_clip_sec: int

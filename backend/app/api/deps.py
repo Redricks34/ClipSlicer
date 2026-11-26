@@ -38,6 +38,7 @@ def serialize_banner(b: Banner, settings: Settings) -> BannerOut:
         width=b.width,
         height=b.height,
         top_margin=b.top_margin,
+        placement_x=b.placement_x,
         opacity=b.opacity,
         media_url=to_media_url(b.file_path, settings) or "",
         preview_url=to_media_url(b.preview_path, settings),
@@ -55,6 +56,10 @@ def serialize_clip(c: Clip, settings: Settings) -> ClipOut:
         hook_text=c.hook_text,
         reason=c.reason,
         viral_score=c.viral_score,
+        block_index=c.block_index,
+        block_title=c.block_title,
+        part_index=c.part_index,
+        part_total=c.part_total,
         start_time=c.start_time,
         end_time=c.end_time,
         crop_mode=c.crop_mode,
@@ -71,7 +76,17 @@ def serialize_clip(c: Clip, settings: Settings) -> ClipOut:
 
 
 def serialize_project(p: Project, settings: Settings, include_clips: bool = True) -> ProjectOut:
-    clips = [serialize_clip(c, settings) for c in (p.clips or [])] if include_clips else []
+    raw_clips = list(p.clips or [])
+    if any(c.block_index is not None for c in raw_clips):
+        raw_clips.sort(
+            key=lambda c: (
+                c.block_index is None,
+                c.block_index or 0,
+                c.part_index or 0,
+                c.start_time,
+            )
+        )
+    clips = [serialize_clip(c, settings) for c in raw_clips] if include_clips else []
     return ProjectOut(
         id=p.id,
         title=p.title,
@@ -83,6 +98,9 @@ def serialize_project(p: Project, settings: Settings, include_clips: bool = True
         crop_mode=p.crop_mode,
         subtitle_preset=p.subtitle_preset,
         language=p.language,
+        slicing_mode=p.slicing_mode,
+        block_duration_sec=p.block_duration_sec,
+        part_duration_sec=p.part_duration_sec,
         max_clips=p.max_clips,
         min_clip_sec=p.min_clip_sec,
         max_clip_sec=p.max_clip_sec,

@@ -63,6 +63,8 @@ class PublicationJob(Base):
 
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="scheduled", index=True)
+    batch_group_id: Mapped[str | None] = mapped_column(String(36), nullable=True, default=None)
+    queue_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

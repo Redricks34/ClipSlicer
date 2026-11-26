@@ -15,7 +15,9 @@ from app.schemas import (
     BatchScheduleRequest,
     OAuthUrlOut,
     PublicationJobOut,
+    PublicationReorderRequest,
     PublicationRequest,
+    PublicationUpdateRequest,
     SocialAccountOut,
     SocialAccountUpdateRequest,
 )
@@ -50,6 +52,8 @@ def _serialize_job(job: PublicationJob) -> PublicationJobOut:
         privacy_status=job.privacy_status,
         scheduled_at=job.scheduled_at,
         status=job.status,
+        batch_group_id=job.batch_group_id,
+        queue_order=job.queue_order,
         attempts=job.attempts,
         remote_post_id=job.remote_post_id,
         remote_url=job.remote_url,
@@ -196,7 +200,13 @@ def tiktok_callback(
 
 @router.get("/publications", response_model=list[PublicationJobOut])
 def list_publications(db: Session = Depends(get_db)) -> list[PublicationJobOut]:
-    rows = db.scalars(select(PublicationJob).order_by(PublicationJob.created_at.desc())).all()
+    rows = db.scalars(
+        select(PublicationJob).order_by(
+            PublicationJob.queue_order.asc(),
+            PublicationJob.scheduled_at.asc(),
+            PublicationJob.created_at.desc(),
+        )
+    ).all()
     return [_serialize_job(j) for j in rows]
 
 
@@ -237,10 +247,68 @@ def batch_schedule_publications(
         account_ids=body.account_ids,
         start_at=body.start_at,
         interval_hours=body.interval_hours,
+        interval_minutes=body.interval_minutes,
+        block_gap_minutes=body.block_gap_minutes,
         privacy_status=body.privacy_status,
         description_template=body.description_template,
     )
     return [_serialize_job(j) for j in jobs]
+
+
+@router.post("/publications/reorder", response_model=list[PublicationJobOut])
+def reorder_publications(
+    body: PublicationReorderRequest,
+    db: Session = Depends(get_db),
+) -> list[PublicationJobOut]:
+    jobs = [db.get(PublicationJob, jid) for jid in body.job_ids]
+    found = [j for j in jobs if j is not None]
+    if not found:
+        return []
+    # Sort existing scheduled_at slots chronologically and assign them to the new job_ids order
+    slots = sorted(
+        [j.scheduled_at for j in found if j.scheduled_at is not None]
+    )
+    for idx, job in enumerate(found):
+        job.queue_order = idx
+        if idx < len(slots):
+            job.scheduled_at = slots[idx]
+    db.commit()
+    for job in found:
+        db.refresh(job)
+    return [_serialize_job(j) for j in found]
+
+
+@router.patch("/publications/{job_id}", response_model=PublicationJobOut)
+def update_publication_job(
+    job_id: str,
+    body: PublicationUpdateRequest,
+    db: Session = Depends(get_db),
+) -> PublicationJobOut:
+    job = db.get(PublicationJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Publication job not found")
+    if body.title is not None:
+        job.title = body.title
+    if body.scheduled_at is not None:
+        job.scheduled_at = (
+            body.scheduled_at.replace(tzinfo=UTC)
+            if body.scheduled_at.tzinfo is None
+            else body.scheduled_at.astimezone(UTC)
+        )
+    if body.queue_order is not None:
+        job.queue_order = body.queue_order
+    db.commit()
+    db.refresh(job)
+    return _serialize_job(job)
+
+
+@router.delete("/publications/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_publication_job(job_id: str, db: Session = Depends(get_db)) -> None:
+    job = db.get(PublicationJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Publication job not found")
+    db.delete(job)
+    db.commit()
 
 
 @router.post("/publications/{job_id}/publish-now", response_model=PublicationJobOut)

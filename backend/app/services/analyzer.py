@@ -173,7 +173,8 @@ class HeuristicHighlightFinder:
 
         eff_min = min(float(min_clip_sec), max(1.0, duration_sec))
         eff_max = min(float(max_clip_sec), duration_sec)
-        target_len = min(eff_max, max(eff_min, min(35.0, duration_sec * 0.85)))
+        default_pref = 35.0 if eff_max <= 65.0 else eff_max
+        target_len = min(eff_max, max(eff_min, min(default_pref, duration_sec * 0.9)))
 
         if duration_sec <= eff_min + 2.0:
             return [

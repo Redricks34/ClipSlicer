@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AssistantChatResponse,
   Banner,
   BannerGeneratePayload,
   Clip,
@@ -7,6 +8,7 @@ import type {
   Project,
   PublicationJob,
   SocialAccount,
+  StorageSummary,
 } from "../types";
 
 const API_BASE = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || "").replace(/\/$/, "");
@@ -61,6 +63,9 @@ export const api = {
     crop_mode: string;
     subtitle_preset: string;
     language: string;
+    slicing_mode: "blocks" | "single";
+    block_duration_sec: number;
+    part_duration_sec: number;
     max_clips: number;
     min_clip_sec: number;
     max_clip_sec: number;
@@ -86,6 +91,8 @@ export const api = {
     }),
   rerenderClip: (id: string) =>
     request<Clip>(`/clips/${id}/render`, { method: "POST" }),
+  deleteClip: (id: string) =>
+    request<void>(`/clips/${id}`, { method: "DELETE" }),
 
   listBanners: () => request<Banner[]>("/banners"),
   generateBanner: (body: BannerGeneratePayload) =>
@@ -98,8 +105,19 @@ export const api = {
       method: "POST",
       body: formData,
     }),
+  updateBanner: (id: string, body: Partial<Banner>) =>
+    request<Banner>(`/banners/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   deleteBanner: (id: string) =>
     request<void>(`/banners/${id}`, { method: "DELETE" }),
+
+  assistantChat: (body: { message: string; history: { role: "user" | "assistant"; content: string }[] }) =>
+    request<AssistantChatResponse>("/assistant/chat", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   listAccounts: () => request<SocialAccount[]>("/social/accounts"),
   updateAccountMode: (id: string, tiktok_publish_mode: "INBOX_DRAFT" | "DIRECT_POST") =>
@@ -129,7 +147,9 @@ export const api = {
   batchSchedule: (body: {
     clip_ids: string[];
     account_ids: string[];
-    interval_hours: number;
+    interval_hours?: number;
+    interval_minutes?: number;
+    block_gap_minutes?: number;
     privacy_status?: string;
     start_at?: string | null;
   }) =>
@@ -137,6 +157,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  reorderPublications: (jobIds: string[]) =>
+    request<PublicationJob[]>("/publications/reorder", {
+      method: "POST",
+      body: JSON.stringify({ job_ids: jobIds }),
+    }),
+  updatePublication: (jobId: string, body: { title?: string; scheduled_at?: string; queue_order?: number }) =>
+    request<PublicationJob>(`/publications/${jobId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deletePublication: (jobId: string) =>
+    request<void>(`/publications/${jobId}`, { method: "DELETE" }),
   publishNow: (jobId: string) =>
     request<PublicationJob>(`/publications/${jobId}/publish-now`, { method: "POST" }),
   cancelPublication: (jobId: string) =>
@@ -144,8 +176,19 @@ export const api = {
   retryPublication: (jobId: string) =>
     request<PublicationJob>(`/publications/${jobId}/retry`, { method: "POST" }),
 
+  listFiles: () => request<StorageSummary>("/files"),
+  deleteFiles: (paths: string[], deleteDbRecords = false) =>
+    request<{ deleted_count: number; freed_bytes: number }>("/files/delete", {
+      method: "POST",
+      body: JSON.stringify({ paths, delete_db_records: deleteDbRecords }),
+    }),
+  cleanupOrphans: () =>
+    request<{ deleted_count: number; freed_bytes: number }>("/files/cleanup-orphans", {
+      method: "POST",
+    }),
+
   getSettings: () => request<AppSettings>("/settings"),
-  updateSettings: (body: Record<string, string>) =>
+  updateSettings: (body: Record<string, string | boolean>) =>
     request<AppSettings>("/settings", {
       method: "PUT",
       body: JSON.stringify(body),

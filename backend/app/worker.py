@@ -133,6 +133,36 @@ def _resolve_banner(db: Session, settings: Settings, banner_id: str | None) -> t
     return (p if p.exists() else None), banner
 
 
+def _read_render_device(db: Session, settings: Settings) -> str:
+    row = db.get(AppSetting, "render_device")
+    val = (row.value if (row and row.value) else settings.render_device).lower().strip()
+    return val if val in {"cpu", "gpu"} else "cpu"
+
+
+def _split_block_parts(
+    start_time: float,
+    end_time: float,
+    part_duration_sec: int,
+) -> list[tuple[float, float]]:
+    """Split a long block window into sequential short clip intervals."""
+    total_dur = end_time - start_time
+    part_len = max(5.0, float(part_duration_sec))
+    if total_dur <= part_len * 1.25:
+        return [(round(start_time, 2), round(end_time, 2))]
+
+    parts: list[tuple[float, float]] = []
+    cursor = start_time
+    while cursor < end_time - 0.1:
+        nxt = min(end_time, cursor + part_len)
+        if end_time - nxt < max(6.0, part_len * 0.35) and nxt < end_time:
+            nxt = end_time
+        parts.append((round(cursor, 2), round(nxt, 2)))
+        if nxt >= end_time:
+            break
+        cursor = nxt
+    return parts
+
+
 def _render_single_clip_record(db: Session, settings: Settings, project: Project, clip: Clip) -> None:
     if not project.source_path:
         raise RuntimeError("Project source video path is missing")
@@ -160,6 +190,7 @@ def _render_single_clip_record(db: Session, settings: Settings, project: Project
         crop_mode=clip.crop_mode,
     )
 
+    render_device = _read_render_device(db, settings)
     banner_path, banner_obj = _resolve_banner(db, settings, clip.banner_id or project.banner_id)
     opts = RenderOptions(
         input_path=source_path,
@@ -172,8 +203,10 @@ def _render_single_clip_record(db: Session, settings: Settings, project: Project
         banner_width=banner_obj.width if banner_obj else 980,
         banner_height=banner_obj.height if banner_obj else 170,
         banner_top_margin=banner_obj.top_margin if banner_obj else 64,
+        banner_x=banner_obj.placement_x if banner_obj else None,
         banner_opacity=banner_obj.opacity if banner_obj else 0.96,
         ass_path=ass_path,
+        render_device=render_device,
     )
     render_clip(opts)
     extract_thumbnail(out_video, out_thumb, time_sec=min(0.8, max(0.1, (clip.end_time - clip.start_time) / 3)))
@@ -273,6 +306,19 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
         # 2 & 3. Speech recognition + AI / Hybrid highlight analysis
         whisper_row = db.get(AppSetting, "whisper_model")
         whisper_model = whisper_row.value if (whisper_row and whisper_row.value) else settings.whisper_model
+        render_device = _read_render_device(db, settings)
+        asr_device = "cuda" if render_device == "gpu" else settings.whisper_device
+        asr_compute = "float16" if asr_device == "cuda" else settings.whisper_compute_type
+
+        is_blocks = (project.slicing_mode or "blocks") == "blocks"
+        if is_blocks:
+            eff_block = max(10, min(int(project.block_duration_sec or 180), max(10, int(info.duration_sec))))
+            analyze_min = eff_block
+            analyze_max = eff_block
+        else:
+            analyze_min = project.min_clip_sec
+            analyze_max = project.max_clip_sec
+
         llm_finder = _load_llm_finder(db, settings)
         analyzer = HybridHighlightAnalyzer(
             llm_finder=llm_finder,
@@ -282,33 +328,34 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
         segments: list[SubtitleSegment] = []
         if llm_finder is None and info.duration_sec > 600.0:
             # Fast path for long movies/series without cloud LLM: find highlights by audio/scenes first,
-            # then transcribe only the selected clip windows for karaoke subtitles.
+            # then transcribe only the selected block/clip windows for karaoke subtitles.
             _emit(queue, db, project, status="analyzing", progress_pct=30, stage_message="Поиск интересных сцен и аудио-пиков...")
             candidates = analyzer.analyze(
                 video_path=src_path,
                 duration_sec=info.duration_sec,
                 segments=[],
                 max_clips=project.max_clips,
-                min_clip_sec=project.min_clip_sec,
-                max_clip_sec=project.max_clip_sec,
+                min_clip_sec=analyze_min,
+                max_clip_sec=analyze_max,
             )
             total_cand = max(1, len(candidates))
             for idx, cand in enumerate(candidates, start=1):
                 pct = 35 + int((idx - 1) / total_cand * 18)
+                label = "блока" if is_blocks else "клипа"
                 _emit(
                     queue,
                     db,
                     project,
                     status="transcribing",
                     progress_pct=pct,
-                    stage_message=f"Распознавание речи для клипа {idx} из {total_cand}...",
+                    stage_message=f"Распознавание речи для {label} {idx} из {total_cand}...",
                 )
                 clip_segs = transcribe_video(
                     src_path,
                     language=project.language,
                     model_name=whisper_model,
-                    device=settings.whisper_device,
-                    compute_type=settings.whisper_compute_type,
+                    device=asr_device,
+                    compute_type=asr_compute,
                     start_time=cand.start_time,
                     end_time=cand.end_time,
                 )
@@ -339,8 +386,8 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
                 src_path,
                 language=project.language,
                 model_name=whisper_model,
-                device=settings.whisper_device,
-                compute_type=settings.whisper_compute_type,
+                device=asr_device,
+                compute_type=asr_compute,
                 progress_callback=_on_asr_progress,
             )
             project.transcript_json = [seg.to_dict() for seg in segments]
@@ -352,8 +399,8 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
                 duration_sec=info.duration_sec,
                 segments=segments,
                 max_clips=project.max_clips,
-                min_clip_sec=project.min_clip_sec,
-                max_clip_sec=project.max_clip_sec,
+                min_clip_sec=analyze_min,
+                max_clip_sec=analyze_max,
             )
 
         # Replace existing clips if reprocessing
@@ -362,25 +409,58 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
         db.flush()
 
         created_clips: list[Clip] = []
-        for cand in candidates:
-            sliced_subs = _slice_segments_for_clip(segments, cand.start_time, cand.end_time)
-            c = Clip(
-                project_id=project.id,
-                banner_id=project.banner_id,
-                title=cand.title,
-                hook_text=cand.hook_text,
-                reason=cand.reason,
-                viral_score=cand.viral_score,
-                start_time=cand.start_time,
-                end_time=cand.end_time,
-                crop_mode=project.crop_mode,
-                subtitle_preset=project.subtitle_preset,
-                subtitles_json=sliced_subs,
-                hashtags_json=cand.hashtags,
-                status="rendering",
-            )
-            db.add(c)
-            created_clips.append(c)
+        for b_idx, cand in enumerate(candidates, start=1):
+            if is_blocks:
+                parts = _split_block_parts(
+                    cand.start_time,
+                    cand.end_time,
+                    project.part_duration_sec or 30,
+                )
+                part_total = len(parts)
+                for p_idx, (p_start, p_end) in enumerate(parts, start=1):
+                    sliced_subs = _slice_segments_for_clip(segments, p_start, p_end)
+                    block_label = f"Блок #{b_idx}: {cand.title}" if not cand.title.startswith("Момент #") else cand.title
+                    part_title = f"{block_label} · Часть {p_idx}/{part_total}"[:195]
+                    c = Clip(
+                        project_id=project.id,
+                        banner_id=project.banner_id,
+                        title=part_title,
+                        hook_text=cand.hook_text,
+                        reason=cand.reason,
+                        viral_score=cand.viral_score,
+                        block_index=b_idx,
+                        block_title=block_label[:195],
+                        part_index=p_idx,
+                        part_total=part_total,
+                        start_time=p_start,
+                        end_time=p_end,
+                        crop_mode=project.crop_mode,
+                        subtitle_preset=project.subtitle_preset,
+                        subtitles_json=sliced_subs,
+                        hashtags_json=cand.hashtags,
+                        status="rendering",
+                    )
+                    db.add(c)
+                    created_clips.append(c)
+            else:
+                sliced_subs = _slice_segments_for_clip(segments, cand.start_time, cand.end_time)
+                c = Clip(
+                    project_id=project.id,
+                    banner_id=project.banner_id,
+                    title=cand.title,
+                    hook_text=cand.hook_text,
+                    reason=cand.reason,
+                    viral_score=cand.viral_score,
+                    start_time=cand.start_time,
+                    end_time=cand.end_time,
+                    crop_mode=project.crop_mode,
+                    subtitle_preset=project.subtitle_preset,
+                    subtitles_json=sliced_subs,
+                    hashtags_json=cand.hashtags,
+                    status="rendering",
+                )
+                db.add(c)
+                created_clips.append(c)
         db.commit()
 
         # 4. Render clips with top animated banner + karaoke subtitles

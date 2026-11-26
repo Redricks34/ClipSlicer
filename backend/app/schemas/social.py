@@ -40,9 +40,21 @@ class BatchScheduleRequest(BaseModel):
     clip_ids: list[str] = Field(min_length=1)
     account_ids: list[str] = Field(min_length=1)
     start_at: datetime | None = None
-    interval_hours: int = Field(default=3, ge=1, le=72)
+    interval_hours: int = Field(default=3, ge=1, le=168)
+    interval_minutes: int | None = Field(default=None, ge=1, le=10080)
+    block_gap_minutes: int = Field(default=0, ge=0, le=10080)
     privacy_status: str = "public"
     description_template: str = ""
+
+
+class PublicationUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=220)
+    scheduled_at: datetime | None = None
+    queue_order: int | None = Field(default=None, ge=0)
+
+
+class PublicationReorderRequest(BaseModel):
+    job_ids: list[str] = Field(min_length=1)
 
 
 class PublicationJobOut(BaseModel):
@@ -56,6 +68,8 @@ class PublicationJobOut(BaseModel):
     privacy_status: str
     scheduled_at: datetime | None
     status: str
+    batch_group_id: str | None = None
+    queue_order: int = 0
     attempts: int
     remote_post_id: str | None
     remote_url: str | None

@@ -4,7 +4,7 @@ import type { AppSettings } from "../types";
 
 interface SettingsPanelProps {
   settings: AppSettings | null;
-  onSave: (patch: Record<string, string>) => Promise<void>;
+  onSave: (patch: Record<string, string | boolean>) => Promise<void>;
 }
 
 export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
@@ -13,6 +13,8 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
   const [llmApiKey, setLlmApiKey] = useState("");
   const [whisperModel, setWhisperModel] = useState("small");
+  const [renderDevice, setRenderDevice] = useState<"cpu" | "gpu">("cpu");
+  const [autoDeletePublished, setAutoDeletePublished] = useState(true);
   const [ytdlpProxy, setYtdlpProxy] = useState("");
 
   const [ytId, setYtId] = useState("");
@@ -30,6 +32,8 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
     setLlmModel(settings.llm_model);
     setLlmBaseUrl(settings.llm_base_url);
     setWhisperModel(settings.whisper_model);
+    setRenderDevice(settings.render_device || "cpu");
+    setAutoDeletePublished(settings.auto_delete_published_clips ?? true);
     setYtdlpProxy(settings.ytdlp_proxy || "");
     setYtId(settings.youtube_client_id);
     setYtRedirect(settings.youtube_redirect_uri);
@@ -46,6 +50,8 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
       llm_base_url: llmBaseUrl,
       llm_api_key: llmApiKey,
       whisper_model: whisperModel,
+      render_device: renderDevice,
+      auto_delete_published_clips: autoDeletePublished,
       ytdlp_proxy: ytdlpProxy,
       youtube_client_id: ytId,
       youtube_client_secret: ytSecret,
@@ -63,28 +69,58 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
   return (
     <form onSubmit={handleSubmit} className="max-w-3xl space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-white">ИИ-провайдер для поиска моментов</h2>
-        <p className="text-sm text-slate-400">
-          Секретные ключи и токены шифруются через Fernet и никогда не отдаются обратно в открытом виде.
+        <h2 className="text-xl font-semibold text-zinc-100">ИИ-провайдер для поиска моментов и рендер</h2>
+        <p className="text-sm text-zinc-400">
+          Выбор CPU/GPU кодирования, автоочистка фрагментов после публикации и шифрованное хранение ключей.
         </p>
       </div>
 
       {savedNotice && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-300">
+        <div className="rounded-xl border border-white/20 bg-zinc-900 px-4 py-2.5 text-sm text-zinc-100">
           Настройки сохранены
         </div>
       )}
 
-      <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+      {/* Render & Storage automation */}
+      <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#121215] p-5">
+        <h3 className="text-sm font-semibold text-zinc-100">Производительность и автоочистка</h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs text-slate-300">Провайдер LLM</label>
+            <label className="mb-1 block text-xs text-zinc-400">Устройство рендера (FFmpeg + Whisper)</label>
+            <select
+              value={renderDevice}
+              onChange={(e) => setRenderDevice(e.target.value as "cpu" | "gpu")}
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
+            >
+              <option value="cpu">CPU (x264 — максимальная совместимость)</option>
+              <option value="gpu">GPU (NVENC / QSV / AMF с авто-откатом на CPU)</option>
+            </select>
+          </div>
+
+          <div className="flex items-center pt-4">
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-zinc-200">
+              <input
+                type="checkbox"
+                checked={autoDeletePublished}
+                onChange={(e) => setAutoDeletePublished(e.target.checked)}
+                className="h-4 w-4 accent-zinc-100"
+              />
+              Автоматически удалять фрагменты с диска после отправки во все аккаунты
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#121215] p-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs text-zinc-400">Провайдер LLM</label>
             <select
               value={llmProvider}
               onChange={(e) => setLlmProvider(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             >
-              <option value="none">Локальные эвристики (без API)</option>
+              <option value="none">Локальные эвристики + бесплатный ИИ-чат (без API)</option>
               <option value="openai">OpenAI</option>
               <option value="openrouter">OpenRouter</option>
               <option value="gemini">Google Gemini (OpenAI-совм.)</option>
@@ -92,18 +128,18 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-300">Модель LLM</label>
+            <label className="mb-1 block text-xs text-zinc-400">Модель LLM</label>
             <input
               value={llmModel}
               onChange={(e) => setLlmModel(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             />
           </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs text-slate-300">
+            <label className="mb-1 block text-xs text-zinc-400">
               API Key {settings?.llm_api_key_set ? "(сохранён)" : ""}
             </label>
             <input
@@ -111,15 +147,15 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
               value={llmApiKey}
               onChange={(e) => setLlmApiKey(e.target.value)}
               placeholder={settings?.llm_api_key_set ? "••••••••••••" : "sk-..."}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-300">Модель Whisper (ASR)</label>
+            <label className="mb-1 block text-xs text-zinc-400">Модель Whisper (ASR)</label>
             <select
               value={whisperModel}
               onChange={(e) => setWhisperModel(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             >
               <option value="tiny">tiny (самая быстрая)</option>
               <option value="base">base</option>
@@ -130,44 +166,41 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
         </div>
 
         <div>
-          <label className="mb-1 block text-xs text-slate-300">Custom Base URL (для Ollama / прокси)</label>
+          <label className="mb-1 block text-xs text-zinc-400">Custom Base URL (для Ollama / прокси)</label>
           <input
             value={llmBaseUrl}
             onChange={(e) => setLlmBaseUrl(e.target.value)}
-            placeholder="http://host.docker.internal:11434/v1"
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            placeholder="http://localhost:11434/v1"
+            className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
           />
         </div>
 
         <div>
-          <label className="mb-1 block text-xs text-slate-300">
-            Прокси для скачивания видео (yt-dlp / YouTube)
+          <label className="mb-1 block text-xs text-zinc-400">
+            Прокси для скачивания и поиска видео (yt-dlp / YouTube)
           </label>
           <input
             value={ytdlpProxy}
             onChange={(e) => setYtdlpProxy(e.target.value)}
-            placeholder="http://host.docker.internal:10808 или socks5://host.docker.internal:10808"
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            placeholder="http://127.0.0.1:10809 или socks5://127.0.0.1:10808"
+            className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
           />
-          <p className="mt-1 text-[11px] text-slate-500">
-            Укажите локальный HTTP/SOCKS5 порт вашего VPN-клиента на хосте, если YouTube недоступен из Docker напрямую.
-          </p>
         </div>
       </div>
 
-      <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <h3 className="font-semibold text-white">OAuth2 ключи YouTube & TikTok</h3>
+      <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#121215] p-5">
+        <h3 className="text-sm font-semibold text-zinc-100">OAuth2 ключи YouTube &amp; TikTok</h3>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs text-slate-300">YouTube Client ID</label>
+            <label className="mb-1 block text-xs text-zinc-400">YouTube Client ID</label>
             <input
               value={ytId}
               onChange={(e) => setYtId(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-300">
+            <label className="mb-1 block text-xs text-zinc-400">
               YouTube Client Secret {settings?.youtube_client_secret_set ? "(сохранён)" : ""}
             </label>
             <input
@@ -175,30 +208,30 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
               value={ytSecret}
               onChange={(e) => setYtSecret(e.target.value)}
               placeholder={settings?.youtube_client_secret_set ? "••••••••" : ""}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             />
           </div>
         </div>
         <div>
-          <label className="mb-1 block text-xs text-slate-300">YouTube Redirect URI</label>
+          <label className="mb-1 block text-xs text-zinc-400">YouTube Redirect URI</label>
           <input
             value={ytRedirect}
             onChange={(e) => setYtRedirect(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
           />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2 border-t border-slate-800 pt-4">
+        <div className="grid gap-4 border-t border-white/[0.06] pt-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs text-slate-300">TikTok Client Key</label>
+            <label className="mb-1 block text-xs text-zinc-400">TikTok Client Key</label>
             <input
               value={ttKey}
               onChange={(e) => setTtKey(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-slate-300">
+            <label className="mb-1 block text-xs text-zinc-400">
               TikTok Client Secret {settings?.tiktok_client_secret_set ? "(сохранён)" : ""}
             </label>
             <input
@@ -206,23 +239,23 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
               value={ttSecret}
               onChange={(e) => setTtSecret(e.target.value)}
               placeholder={settings?.tiktok_client_secret_set ? "••••••••" : ""}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
             />
           </div>
         </div>
         <div>
-          <label className="mb-1 block text-xs text-slate-300">TikTok Redirect URI</label>
+          <label className="mb-1 block text-xs text-zinc-400">TikTok Redirect URI</label>
           <input
             value={ttRedirect}
             onChange={(e) => setTtRedirect(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            className="w-full rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-sm text-zinc-100"
           />
         </div>
       </div>
 
       <button
         type="submit"
-        className="flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400"
+        className="flex items-center gap-2 rounded-xl bg-zinc-100 px-5 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-white"
       >
         <Save className="h-4 w-4" />
         Сохранить настройки

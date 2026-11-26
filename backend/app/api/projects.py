@@ -48,6 +48,9 @@ def create_project_upload(
     crop_mode: str = Form("cinema_blur"),
     subtitle_preset: str = Form("viral_yellow"),
     language: str = Form("auto"),
+    slicing_mode: str = Form("blocks"),
+    block_duration_sec: int = Form(180),
+    part_duration_sec: int = Form(30),
     max_clips: int = Form(5),
     min_clip_sec: int = Form(15),
     max_clip_sec: int = Form(60),
@@ -59,6 +62,8 @@ def create_project_upload(
     settings: Settings = Depends(get_app_settings),
     queue: TaskQueue = Depends(get_task_queue),
 ) -> ProjectOut:
+    if slicing_mode not in {"blocks", "single"}:
+        raise HTTPException(status_code=422, detail="slicing_mode must be 'blocks' or 'single'")
     try:
         saved = save_uploaded_video(file.file, file.filename or "video.mp4", settings.uploads_dir)
     except ValueError as exc:
@@ -73,6 +78,9 @@ def create_project_upload(
         crop_mode=crop_mode,
         subtitle_preset=subtitle_preset,
         language=language,
+        slicing_mode=slicing_mode,
+        block_duration_sec=max(30, min(600, block_duration_sec)),
+        part_duration_sec=max(5, min(120, part_duration_sec)),
         max_clips=max_clips,
         min_clip_sec=min_clip_sec,
         max_clip_sec=max_clip_sec,
@@ -107,6 +115,9 @@ def create_project_from_url(
         crop_mode=body.crop_mode,
         subtitle_preset=body.subtitle_preset,
         language=body.language,
+        slicing_mode=body.slicing_mode,
+        block_duration_sec=body.block_duration_sec,
+        part_duration_sec=body.part_duration_sec,
         max_clips=body.max_clips,
         min_clip_sec=body.min_clip_sec,
         max_clip_sec=body.max_clip_sec,

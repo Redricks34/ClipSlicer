@@ -26,6 +26,10 @@ class ClipOut(BaseModel):
     hook_text: str
     reason: str
     viral_score: int
+    block_index: int | None = None
+    block_title: str = ""
+    part_index: int | None = None
+    part_total: int | None = None
     start_time: float
     end_time: float
     crop_mode: str

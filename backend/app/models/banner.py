@@ -26,6 +26,7 @@ class Banner(Base):
     width: Mapped[int] = mapped_column(Integer, nullable=False, default=980)
     height: Mapped[int] = mapped_column(Integer, nullable=False, default=170)
     top_margin: Mapped[int] = mapped_column(Integer, nullable=False, default=64)
+    placement_x: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     opacity: Mapped[float] = mapped_column(Float, nullable=False, default=0.96)
     config_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

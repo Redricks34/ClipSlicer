@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -99,16 +100,38 @@ class PublicationService:
         account_ids: list[str],
         start_at: datetime | None = None,
         interval_hours: int = 3,
+        interval_minutes: int | None = None,
+        block_gap_minutes: int = 0,
         privacy_status: str = "public",
         description_template: str = "",
     ) -> list[PublicationJob]:
         base = _ensure_utc(start_at) or datetime.now(UTC)
+        step_minutes = max(1, interval_minutes if interval_minutes is not None else interval_hours * 60)
+        batch_group_id = str(uuid.uuid4())
         created: list[PublicationJob] = []
-        for idx, clip_id in enumerate(clip_ids):
+
+        cursor_time = base
+        prev_block_index: int | None = None
+        has_prev_clip = False
+        order_counter = 0
+
+        for clip_id in clip_ids:
             clip = self.db.get(Clip, clip_id)
             if clip is None:
                 continue
-            slot_time = base + timedelta(hours=max(0, idx * interval_hours))
+            if has_prev_clip:
+                if (
+                    block_gap_minutes > 0
+                    and clip.block_index is not None
+                    and prev_block_index is not None
+                    and clip.block_index != prev_block_index
+                ):
+                    cursor_time = cursor_time + timedelta(minutes=max(step_minutes, block_gap_minutes))
+                else:
+                    cursor_time = cursor_time + timedelta(minutes=step_minutes)
+            has_prev_clip = True
+            prev_block_index = clip.block_index
+
             for account_id in account_ids:
                 account = self.db.get(SocialAccount, account_id)
                 if account is None:
@@ -122,15 +145,56 @@ class PublicationService:
                     description=desc,
                     tags_json=list(clip.hashtags_json or []),
                     privacy_status=privacy_status,
-                    scheduled_at=slot_time,
+                    scheduled_at=cursor_time,
                     status="scheduled",
+                    batch_group_id=batch_group_id,
+                    queue_order=order_counter,
                 )
+                order_counter += 1
                 self.db.add(job)
                 created.append(job)
         self.db.commit()
         for job in created:
             self.db.refresh(job)
         return created
+
+    def _cleanup_clip_files_if_done(self, clip: Clip, current_job_id: str) -> None:
+        auto_raw = self._get_setting(
+            "auto_delete_published_clips",
+            "true" if self.settings.auto_delete_published_clips else "false",
+        ).lower()
+        if auto_raw not in {"1", "true", "yes"}:
+            return
+
+        pending_other = self.db.scalar(
+            select(PublicationJob.id)
+            .where(
+                PublicationJob.clip_id == clip.id,
+                PublicationJob.id != current_job_id,
+                PublicationJob.status.in_(["scheduled", "publishing"]),
+            )
+            .limit(1)
+        )
+        if pending_other is not None:
+            return
+
+        if clip.output_path:
+            out_path = Path(clip.output_path)
+            out_path.unlink(missing_ok=True)
+            out_path.with_suffix(".ass").unlink(missing_ok=True)
+            if clip.thumbnail_path:
+                Path(clip.thumbnail_path).unlink(missing_ok=True)
+            try:
+                if out_path.parent.exists() and not any(out_path.parent.iterdir()):
+                    out_path.parent.rmdir()
+            except OSError:
+                pass
+        elif clip.thumbnail_path:
+            Path(clip.thumbnail_path).unlink(missing_ok=True)
+
+        clip.output_path = None
+        clip.thumbnail_path = None
+        clip.status = "published_cleaned"
 
     def execute_job(
         self,
@@ -198,6 +262,7 @@ class PublicationService:
             job.remote_url = result.remote_url
             job.error_message = None
             job.next_retry_at = None
+            self._cleanup_clip_files_if_done(clip, job.id)
         except Exception as exc:
             logger.exception("Publication job %s failed", job.id)
             job.error_message = str(exc)[:1000]

@@ -30,10 +30,12 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
 
-    # Whisper settings
+    # Whisper & Render settings
     whisper_model: str = "small"
     whisper_device: str = "auto"
     whisper_compute_type: str = "int8"
+    render_device: str = "cpu"  # cpu | gpu
+    auto_delete_published_clips: bool = True
 
     # Downloader / yt-dlp
     ytdlp_proxy: str = ""

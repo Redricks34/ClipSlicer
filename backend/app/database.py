@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import Settings, get_settings
@@ -76,11 +76,48 @@ def get_session_factory(settings: Settings | None = None) -> sessionmaker[Sessio
     return _session_factory
 
 
+_SCHEMA_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "projects": [
+        ("slicing_mode", "VARCHAR(32) NOT NULL DEFAULT 'blocks'"),
+        ("block_duration_sec", "INTEGER NOT NULL DEFAULT 180"),
+        ("part_duration_sec", "INTEGER NOT NULL DEFAULT 30"),
+    ],
+    "clips": [
+        ("block_index", "INTEGER"),
+        ("block_title", "VARCHAR(200) NOT NULL DEFAULT ''"),
+        ("part_index", "INTEGER"),
+        ("part_total", "INTEGER"),
+    ],
+    "banners": [
+        ("placement_x", "INTEGER"),
+    ],
+    "publication_jobs": [
+        ("batch_group_id", "VARCHAR(36)"),
+        ("queue_order", "INTEGER NOT NULL DEFAULT 0"),
+    ],
+}
+
+
+def _run_schema_migrations(engine: Engine) -> None:
+    """Safely add new columns to existing SQLite/SQL tables without losing existing data."""
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    with engine.begin() as conn:
+        for table, columns in _SCHEMA_MIGRATIONS.items():
+            if table not in existing_tables:
+                continue
+            present = {col["name"] for col in inspector.get_columns(table)}
+            for col_name, col_def in columns:
+                if col_name not in present:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"))
+
+
 def init_db(settings: Settings | None = None) -> None:
     import app.models  # noqa: F401
 
     engine = get_engine(settings)
     Base.metadata.create_all(bind=engine)
+    _run_schema_migrations(engine)
 
 
 def get_db() -> Generator[Session, None, None]:

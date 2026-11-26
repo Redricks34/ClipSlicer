@@ -34,6 +34,11 @@ class Clip(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     viral_score: Mapped[int] = mapped_column(Integer, nullable=False, default=75)
 
+    block_index: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    block_title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    part_index: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    part_total: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+
     start_time: Mapped[float] = mapped_column(Float, nullable=False)
     end_time: Mapped[float] = mapped_column(Float, nullable=False)
     crop_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="cinema_blur")
