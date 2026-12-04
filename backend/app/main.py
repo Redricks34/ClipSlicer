@@ -10,14 +10,32 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
 
 from app.api.router import api_router
 from app.config import Settings, get_settings
 from app.database import get_session_factory, init_db
+from app.models import Project
 from app.services.publisher import PublicationService
 from app.services.queue import TaskQueue
 
 logger = logging.getLogger(__name__)
+
+
+def _recover_interrupted_projects(settings: Settings) -> None:
+    """Mark projects left in active processing states after an unclean shutdown as failed/retryable."""
+    stale_statuses = ("downloading", "analyzing", "transcribing", "rendering")
+    db = get_session_factory(settings)()
+    try:
+        stale = db.scalars(select(Project).where(Project.status.in_(stale_statuses))).all()
+        if not stale:
+            return
+        for proj in stale:
+            proj.status = "failed"
+            proj.error_message = "Обработка была прервана при перезапуске. Нажмите «Повторить обработку»."
+        db.commit()
+    finally:
+        db.close()
 
 
 async def _scheduler_loop(app: FastAPI) -> None:
@@ -45,6 +63,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI):
         init_db(settings)
+        _recover_interrupted_projects(settings)
         storage_root = settings.storage_path
         fastapi_app.state.settings = settings
         fastapi_app.state.task_queue = TaskQueue(settings)

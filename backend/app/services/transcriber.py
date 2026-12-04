@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import gc
 import logging
 import os
@@ -16,6 +17,19 @@ from app.services.subtitles import SubtitleSegment, WordTimestamp, build_segment
 logger = logging.getLogger(__name__)
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+_cuda_runtime_failed = False
+
+
+@lru_cache(maxsize=1)
+def _has_cuda_whisper_libs() -> bool:
+    """Check whether required CUDA cuBLAS runtime is loadable before creating a CUDA model."""
+    if os.name != "nt":
+        return True
+    try:
+        ctypes.WinDLL("cublas64_12.dll")
+        return True
+    except OSError:
+        return False
 
 try:
     from faster_whisper import WhisperModel  # type: ignore[import-not-found]
@@ -128,6 +142,7 @@ def transcribe_video(
     progress_callback: Callable[[float, float], None] | None = None,
 ) -> list[SubtitleSegment]:
     """Transcribe speech with word-level timestamps using faster-whisper if installed."""
+    global _cuda_runtime_failed
     if not WHISPER_AVAILABLE:
         logger.info("faster-whisper is not installed in this environment; skipping ASR transcription")
         return []
@@ -143,18 +158,28 @@ def transcribe_video(
         else 0.0
     )
 
+    effective_model = model_name
+    effective_device = device
+    effective_compute = compute_type
+    if effective_device == "cuda" and (_cuda_runtime_failed or not _has_cuda_whisper_libs()):
+        logger.info(
+            "Whisper CUDA libraries unavailable; using CPU int8 (NVENC video render remains active)"
+        )
+        effective_device = "cpu"
+        effective_compute = "int8"
+
     segments_list: list = []
     try:
-        model = _load_whisper_model(model_name, device, compute_type, 4)
+        model = _load_whisper_model(effective_model, effective_device, effective_compute, 4)
         if model is None:
             return []
         segments_list = _run_model_transcribe(model, audio_array, lang_arg, progress_callback)
     except Exception as exc:
-        if _is_oom_error(exc) and model_name != "tiny":
+        if _is_oom_error(exc) and effective_model != "tiny":
             logger.warning(
                 "Whisper OOM (%s) on model=%s; freeing cache and falling back to tiny cpu int8",
                 exc,
-                model_name,
+                effective_model,
             )
             _load_whisper_model.cache_clear()
             gc.collect()
@@ -162,15 +187,18 @@ def transcribe_video(
             if tiny_model is None:
                 return []
             segments_list = _run_model_transcribe(tiny_model, audio_array, lang_arg, progress_callback)
-        elif device == "cuda":
-            logger.warning("CUDA Whisper failed (%s); falling back to CPU int8", exc)
+        elif effective_device == "cuda":
+            _cuda_runtime_failed = True
+            logger.warning("CUDA Whisper failed (%s); clearing cache and falling back to CPU int8", exc)
+            _load_whisper_model.cache_clear()
+            gc.collect()
             try:
-                cpu_model = _load_whisper_model(model_name, "cpu", "int8", 4)
+                cpu_model = _load_whisper_model(effective_model, "cpu", "int8", 4)
                 if cpu_model is None:
                     return []
                 segments_list = _run_model_transcribe(cpu_model, audio_array, lang_arg, progress_callback)
             except Exception as cpu_exc:
-                if _is_oom_error(cpu_exc) and model_name != "tiny":
+                if _is_oom_error(cpu_exc) and effective_model != "tiny":
                     _load_whisper_model.cache_clear()
                     gc.collect()
                     tiny_model = _load_whisper_model("tiny", "cpu", "int8", 2)

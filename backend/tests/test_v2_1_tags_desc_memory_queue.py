@@ -255,3 +255,65 @@ def test_publish_queue_preview_fields_description_and_drag_reorder(
             assert reordered[0]["scheduled_at"] < reordered[1]["scheduled_at"]
     finally:
         reset_engine()
+
+
+def test_whisper_cuda_failure_remembers_cpu_fallback(monkeypatch, tmp_path: Path) -> None:
+    import numpy as np
+    from app.services import transcriber
+
+    vid = tmp_path / "sample.mp4"
+    vid.write_bytes(b"0" * 100)
+
+    seen_devices: list[str] = []
+
+    class FakeModel:
+        def __init__(self, device: str) -> None:
+            self.device = device
+
+        def transcribe(self, *_args, **_kwargs):
+            if self.device == "cuda":
+                raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+            seg = type("Seg", (), {"start": 0.0, "end": 1.0, "text": "Привет мир", "words": []})()
+            return iter([seg]), type("Info", (), {"duration": 1.0})()
+
+    transcriber._load_whisper_model.cache_clear()
+    transcriber._has_cuda_whisper_libs.cache_clear()
+    monkeypatch.setattr(transcriber, "_cuda_runtime_failed", False)
+    monkeypatch.setattr(transcriber, "_has_cuda_whisper_libs", lambda: True)
+    monkeypatch.setattr(transcriber, "WHISPER_AVAILABLE", True)
+    monkeypatch.setattr(transcriber, "_decode_audio_pcm16k", lambda *_a, **_kw: np.ones(16000, dtype=np.float32))
+    monkeypatch.setattr(
+        transcriber,
+        "WhisperModel",
+        lambda _name, device="cpu", **_kw: (seen_devices.append(device), FakeModel(device))[1],
+    )
+
+    segs1 = transcriber.transcribe_video(vid, device="cuda", compute_type="float16")
+    segs2 = transcriber.transcribe_video(vid, device="cuda", compute_type="float16")
+    assert segs1 and segs1[0].text == "Привет мир"
+    assert segs2 and segs2[0].text == "Привет мир"
+    assert seen_devices == ["cuda", "cpu"]
+    transcriber._load_whisper_model.cache_clear()
+
+
+def test_startup_recovery_marks_stale_transcribing_project_failed(test_settings: Settings) -> None:
+    reset_engine()
+    init_db(test_settings)
+    db = get_session_factory(test_settings)()
+    try:
+        proj = Project(title="Frozen Show", source_type="url", status="transcribing", progress_pct=44)
+        db.add(proj)
+        db.commit()
+        proj_id = proj.id
+    finally:
+        db.close()
+
+    try:
+        app = create_app(settings_override=test_settings, enable_scheduler=False)
+        with TestClient(app) as client:
+            res = client.get("/api/v1/projects").json()
+            found = next(item for item in res if item["id"] == proj_id)
+            assert found["status"] == "failed"
+            assert "Повторить обработку" in (found["error_message"] or "")
+    finally:
+        reset_engine()
