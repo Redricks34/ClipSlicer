@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import pytest
 from app.models import Clip, Project, PublicationJob, SocialAccount
 from app.security import TokenCipher
 from app.services.publisher import PublicationService
@@ -162,6 +163,27 @@ def test_tiktok_oauth_pkce_and_publish_modes(tmp_path: Path) -> None:
     assert any("post/publish/video/init" in u for u in seen_urls)
 
 
+def test_tiktok_http_200_error_raises_descriptive_runtime_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "error": "invalid_request",
+                "error_description": "Code verifier or code challenge is invalid.",
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    tt = TikTokPublisher(
+        client_key="tt-key",
+        client_secret="tt-sec",
+        redirect_uri="http://127.0.0.1:8765/api/v1/social/tiktok/callback",
+        http_client=client,
+    )
+    with pytest.raises(RuntimeError, match="Code verifier or code challenge is invalid"):
+        tt.exchange_code("bad-code", code_verifier="bad-verifier")
+
+
 def test_publication_service_staggered_scheduling_and_due_execution(db_session, test_settings, tmp_path: Path) -> None:
     clip_file = tmp_path / "ready_clip.mp4"
     clip_file.write_bytes(b"video-data" * 100)
@@ -199,7 +221,7 @@ def test_publication_service_staggered_scheduling_and_due_execution(db_session, 
     db_session.commit()
 
     service = PublicationService(db_session, test_settings)
-    base_start = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    base_start = (datetime.now(UTC) + timedelta(hours=2)).replace(microsecond=0)
     jobs = service.schedule_batch(
         clip_ids=[c.id for c in clips],
         account_ids=[account.id],

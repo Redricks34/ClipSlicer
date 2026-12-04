@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -167,10 +168,16 @@ def youtube_callback(
         raise HTTPException(status_code=400, detail="OAuth state platform mismatch")
 
     pub = PublicationService(db, settings).build_youtube_publisher()
-    bundle = pub.exchange_code(code)
+    try:
+        bundle = pub.exchange_code(code)
+    except Exception as exc:
+        return HTMLResponse(
+            f"<html><body><h3>Ошибка подключения YouTube</h3><pre>{html.escape(str(exc))}</pre></body></html>",
+            status_code=400,
+        )
     acc = _upsert_account(db, settings, "youtube", bundle)
     return HTMLResponse(
-        f"<html><body><h3>YouTube канал '{acc.account_name}' подключён!</h3>"
+        f"<html><body><h3>YouTube канал '{html.escape(acc.account_name)}' подключён!</h3>"
         "<p>Можно закрыть эту вкладку и вернуться в AutoTTVideo.</p></body></html>"
     )
 
@@ -183,7 +190,7 @@ def tiktok_auth_url(
     pub = PublicationService(db, settings).build_tiktok_publisher()
     if not pub.client_key:
         raise HTTPException(status_code=400, detail="TikTok Client Key не настроен в Настройках")
-    verifier, challenge = generate_pkce_pair()
+    verifier, challenge = generate_pkce_pair(challenge_encoding="hex")
     state = sign_oauth_state({"platform": "tiktok", "verifier": verifier}, secret=settings.app_secret_key)
     return OAuthUrlOut(platform="tiktok", auth_url=pub.build_auth_url(state=state, code_challenge=challenge))
 
@@ -204,10 +211,16 @@ def tiktok_callback(
 
     verifier = str(payload.get("verifier") or "")
     pub = PublicationService(db, settings).build_tiktok_publisher()
-    bundle = pub.exchange_code(code, code_verifier=verifier)
+    try:
+        bundle = pub.exchange_code(code, code_verifier=verifier)
+    except Exception as exc:
+        return HTMLResponse(
+            f"<html><body><h3>Ошибка подключения TikTok</h3><pre>{html.escape(str(exc))}</pre></body></html>",
+            status_code=400,
+        )
     acc = _upsert_account(db, settings, "tiktok", bundle)
     return HTMLResponse(
-        f"<html><body><h3>TikTok аккаунт '{acc.account_name}' подключён!</h3>"
+        f"<html><body><h3>TikTok аккаунт '{html.escape(acc.account_name)}' подключён!</h3>"
         "<p>Можно закрыть эту вкладку и вернуться в AutoTTVideo.</p></body></html>"
     )
 

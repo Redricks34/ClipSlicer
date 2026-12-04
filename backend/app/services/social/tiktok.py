@@ -17,6 +17,19 @@ TIKTOK_INBOX_INIT_URL = "https://open.tiktokapis.com/v2/post/publish/inbox/video
 TIKTOK_SCOPES = "user.info.basic,video.upload,video.publish"
 
 
+def _raise_if_tiktok_error(payload: dict[str, Any]) -> None:
+    """Raise a descriptive RuntimeError when TikTok returns an error JSON (even with HTTP 200)."""
+    err = payload.get("error")
+    if isinstance(err, str) and err:
+        desc = str(payload.get("error_description") or payload.get("message") or err)
+        raise RuntimeError(f"TikTok API error ({err}): {desc}")
+    if isinstance(err, dict):
+        code = str(err.get("code") or "")
+        if code and code.lower() != "ok":
+            msg = str(err.get("message") or code)
+            raise RuntimeError(f"TikTok API error ({code}): {msg}")
+
+
 class TikTokPublisher:
     platform = "tiktok"
 
@@ -73,6 +86,9 @@ class TikTokPublisher:
             )
             resp.raise_for_status()
             tok = resp.json()
+            _raise_if_tiktok_error(tok)
+            if "access_token" not in tok:
+                raise RuntimeError(f"TikTok token response missing access_token: {tok}")
             access_token = tok["access_token"]
             refresh_token = tok.get("refresh_token")
             expires_in = int(tok.get("expires_in", 86400))
@@ -84,7 +100,9 @@ class TikTokPublisher:
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             user_resp.raise_for_status()
-            user = user_resp.json().get("data", {}).get("user", {})
+            user_payload = user_resp.json()
+            _raise_if_tiktok_error(user_payload)
+            user = user_payload.get("data", {}).get("user", {})
 
             return OAuthTokenBundle(
                 access_token=access_token,
@@ -114,6 +132,9 @@ class TikTokPublisher:
             )
             resp.raise_for_status()
             tok = resp.json()
+            _raise_if_tiktok_error(tok)
+            if "access_token" not in tok:
+                raise RuntimeError(f"TikTok refresh response missing access_token: {tok}")
             expires_in = int(tok.get("expires_in", 86400))
             return OAuthTokenBundle(
                 access_token=tok["access_token"],
@@ -187,7 +208,9 @@ class TikTokPublisher:
                 json=payload,
             )
             init_resp.raise_for_status()
-            data = init_resp.json().get("data", {})
+            init_payload = init_resp.json()
+            _raise_if_tiktok_error(init_payload)
+            data = init_payload.get("data", {})
             publish_id = str(data.get("publish_id") or "")
             upload_url = str(data["upload_url"])
 

@@ -31,11 +31,18 @@ class TokenCipher:
         return self._fernet.decrypt(ciphertext.encode("utf-8")).decode("utf-8")
 
 
-def generate_pkce_pair() -> tuple[str, str]:
-    """Generate (code_verifier, code_challenge) for OAuth2 PKCE S256."""
+def generate_pkce_pair(challenge_encoding: str = "base64url") -> tuple[str, str]:
+    """Generate (code_verifier, code_challenge) for OAuth2 PKCE S256.
+
+    TikTok Desktop/Mobile OAuth requires lowercase hex SHA-256 ('hex'),
+    whereas standard RFC 7636 OAuth uses unpadded base64url ('base64url').
+    """
     verifier = base64.urlsafe_b64encode(secrets.token_bytes(48)).decode("ascii").rstrip("=")
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
-    challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+    if challenge_encoding == "hex":
+        challenge = digest.hex()
+    else:
+        challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
     return verifier, challenge
 
 

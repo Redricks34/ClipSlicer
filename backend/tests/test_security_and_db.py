@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 from app.config import Settings
 from app.models import AppSetting, Banner, Clip, Project, PublicationJob, SocialAccount
@@ -33,6 +35,10 @@ def test_pkce_pair_and_oauth_state() -> None:
     assert len(verifier) >= 43
     assert len(challenge) >= 43
     assert verifier != challenge
+
+    tt_verifier, tt_challenge = generate_pkce_pair(challenge_encoding="hex")
+    assert tt_challenge == hashlib.sha256(tt_verifier.encode("ascii")).hexdigest()
+    assert len(tt_challenge) == 64
 
     secret = "oauth-signing-secret"
     state = sign_oauth_state({"platform": "tiktok", "verifier": verifier}, secret=secret)
