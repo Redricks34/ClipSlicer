@@ -30,9 +30,9 @@ class BannerLayerConfig:
 @dataclass(slots=True)
 class BannerGeneratorConfig:
     brand_name: str = "Template"
-    headline: str = "Быстрый VPN без блокировок"
-    promo_code: str = "CLIP30"
-    cta_text: str = "ЗАБРАТЬ"
+    headline: str = "Ваш рекламный текст или оффер"
+    promo_code: str = "PROMO30"
+    cta_text: str = "ПЕРЕЙТИ"
     primary_color: str = "#111114"
     secondary_color: str = "#27272A"
     accent_color: str = "#F4F4F5"
@@ -71,9 +71,9 @@ class BannerGeneratorConfig:
         px = data.get("placement_x")
         return cls(
             brand_name=str(data.get("brand_name", "Template")),
-            headline=str(data.get("headline", "Быстрый VPN без блокировок")),
-            promo_code=str(data.get("promo_code", "CLIP30")),
-            cta_text=str(data.get("cta_text", "ЗАБРАТЬ")),
+            headline=str(data.get("headline", "Ваш рекламный текст или оффер")),
+            promo_code=str(data.get("promo_code", "PROMO30")),
+            cta_text=str(data.get("cta_text", "ПЕРЕЙТИ")),
             primary_color=str(data.get("primary_color", "#111114")),
             secondary_color=str(data.get("secondary_color", "#27272A")),
             accent_color=str(data.get("accent_color", "#F4F4F5")),

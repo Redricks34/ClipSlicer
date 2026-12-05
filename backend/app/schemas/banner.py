@@ -22,11 +22,11 @@ class BannerLayerIn(BaseModel):
 
 
 class BannerGenerateRequest(BaseModel):
-    name: str = Field(default="VPN Баннер", min_length=1, max_length=120)
+    name: str = Field(default="Banner Template", min_length=1, max_length=120)
     brand_name: str = Field(default="Template", max_length=60)
-    headline: str = Field(default="Быстрый VPN без ограничений", max_length=120)
-    promo_code: str = Field(default="CLIP30", max_length=32)
-    cta_text: str = Field(default="ПОДКЛЮЧИТЬ", max_length=32)
+    headline: str = Field(default="Ваш рекламный текст или оффер", max_length=120)
+    promo_code: str = Field(default="PROMO30", max_length=32)
+    cta_text: str = Field(default="ПЕРЕЙТИ", max_length=32)
     primary_color: str = "#111114"
     secondary_color: str = "#27272A"
     accent_color: str = "#F4F4F5"

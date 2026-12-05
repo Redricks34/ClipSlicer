@@ -19,9 +19,9 @@ describe("BannerStudio mini-editor", () => {
       />,
     );
 
-    expect(screen.getByText(/Конструктор верхнего VPN-баннера/i)).toBeInTheDocument();
-    const brandInput = screen.getByLabelText(/Название VPN/i);
-    fireEvent.change(brandInput, { target: { value: "TurboVPN" } });
+    expect(screen.getByText(/Конструктор верхнего баннера/i)).toBeInTheDocument();
+    const brandInput = screen.getByLabelText(/Заголовок \/ бренд/i);
+    fireEvent.change(brandInput, { target: { value: "Template Brand" } });
 
     // Switch to Size & Position tab and apply preset
     fireEvent.click(screen.getByRole("button", { name: /Размер и позиция/i }));
@@ -36,7 +36,7 @@ describe("BannerStudio mini-editor", () => {
 
     await waitFor(() => {
       expect(onGenerate).toHaveBeenCalledTimes(1);
-      expect(onGenerate.mock.calls[0][0].brand_name).toBe("TurboVPN");
+      expect(onGenerate.mock.calls[0][0].brand_name).toBe("Template Brand");
       expect(onGenerate.mock.calls[0][0].top_margin).toBe(1320);
     });
 

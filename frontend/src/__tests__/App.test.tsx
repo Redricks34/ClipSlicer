@@ -91,7 +91,7 @@ describe("App navigation & v2 studio features", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Баннер-студия/i }));
-    expect(screen.getByText(/Конструктор верхнего VPN-баннера/i)).toBeInTheDocument();
+    expect(screen.getByText(/Конструктор верхнего баннера/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Аккаунты и публикации/i }));
     expect(screen.getByText(/Подключённые аккаунты TikTok и YouTube/i)).toBeInTheDocument();

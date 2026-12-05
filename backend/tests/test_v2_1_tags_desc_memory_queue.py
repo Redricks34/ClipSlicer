@@ -89,10 +89,10 @@ def test_clip_description_and_configurable_tag_suggestions_with_vpn_banner(
             banner = client.post(
                 "/api/v1/banners/generate",
                 json={
-                    "name": "VPN Top",
-                    "brand_name": "Template",
+                    "name": "Banner Template",
+                    "brand_name": "TemplateBrand",
                     "headline": "Быстрый доступ",
-                    "promo_code": "CLIP30",
+                    "promo_code": "PROMO30",
                     "duration_sec": 1.0,
                     "fps": 8,
                 },
@@ -117,13 +117,13 @@ def test_clip_description_and_configurable_tag_suggestions_with_vpn_banner(
             assert done["status"] == "completed"
             clip = done["clips"][0]
             assert "Интерны лучший момент" in clip["description"]
-            assert "Template" in clip["description"]
+            assert "TemplateBrand" in clip["description"]
             tags_lower = [t.lower() for t in clip["hashtags_json"]]
             assert "#shorts" in tags_lower
             assert "#рек" in tags_lower
             assert "#vpn" in tags_lower
             assert "#быстрыйвпн" in tags_lower
-            assert "#template" in tags_lower
+            assert "#templatebrand" in tags_lower
             assert "#интерны" in tags_lower
 
             # Update description & tags directly

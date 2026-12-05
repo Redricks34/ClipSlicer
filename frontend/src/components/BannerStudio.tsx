@@ -44,11 +44,11 @@ export function BannerStudio({ banners, onGenerate, onUpload, onDelete }: Banner
   const [error, setError] = useState<string | null>(null);
 
   const [form, setForm] = useState<BannerGeneratePayload>({
-    name: "Баннер #1",
+    name: "Banner Template",
     brand_name: "Template",
-    headline: "Быстрый VPN без блокировок и лагов",
-    promo_code: "CLIP30",
-    cta_text: "ЗАБРАТЬ",
+    headline: "Ваш рекламный текст или оффер",
+    promo_code: "PROMO30",
+    cta_text: "ПЕРЕЙТИ",
     primary_color: "#111114",
     secondary_color: "#27272A",
     accent_color: "#F4F4F5",
@@ -168,7 +168,7 @@ export function BannerStudio({ banners, onGenerate, onUpload, onDelete }: Banner
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold text-zinc-100">Конструктор верхнего VPN-баннера</h2>
+          <h2 className="text-xl font-semibold text-zinc-100">Конструктор верхнего баннера</h2>
           <p className="text-sm text-zinc-400">
             Мини-редактор: размер до 1080×960, свои PNG с альфа-каналом и анимацией, свободное размещение на экране 9:16.
           </p>
@@ -255,7 +255,7 @@ export function BannerStudio({ banners, onGenerate, onUpload, onDelete }: Banner
                   </div>
                   <div>
                     <label htmlFor="vpn-brand-input" className="mb-1 block text-xs text-zinc-400">
-                      Название VPN / заголовок (можно пустым)
+                      Заголовок / бренд (можно пустым)
                     </label>
                     <input
                       id="vpn-brand-input"
