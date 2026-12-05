@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -182,6 +183,70 @@ def test_tiktok_http_200_error_raises_descriptive_runtime_error() -> None:
     )
     with pytest.raises(RuntimeError, match="Code verifier or code challenge is invalid"):
         tt.exchange_code("bad-code", code_verifier="bad-verifier")
+
+
+def test_cross_platform_privacy_mapping(tmp_path: Path) -> None:
+    video_file = tmp_path / "priv.mp4"
+    video_file.write_bytes(b"video-bytes" * 32)
+
+    seen_tt_payloads: list[dict] = []
+
+    def tt_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "post/publish/video/init" in url:
+            seen_tt_payloads.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                json={"data": {"publish_id": "pub_priv_1", "upload_url": "https://upload.tiktokapis.com/priv"}},
+            )
+        if "upload.tiktokapis.com/priv" in url:
+            return httpx.Response(201, text="ok")
+        return httpx.Response(404)
+
+    tt = TikTokPublisher(
+        client_key="tt-key",
+        client_secret="tt-sec",
+        redirect_uri="http://localhost:8000/api/v1/social/tiktok/callback",
+        http_client=httpx.Client(transport=httpx.MockTransport(tt_handler)),
+    )
+    tt.upload_video(
+        access_token="tok",
+        video_path=video_file,
+        title="Private clip",
+        description="Desc",
+        tags=["#shorts", "#test"],
+        privacy_status="private",
+        publish_mode="DIRECT_POST",
+    )
+    assert seen_tt_payloads[0]["post_info"]["privacy_level"] == "SELF_ONLY"
+    assert "#shorts" in seen_tt_payloads[0]["post_info"]["title"]
+
+    seen_yt_meta: list[dict] = []
+
+    def yt_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "upload/youtube/v3/videos" in url and request.method == "POST":
+            seen_yt_meta.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, headers={"Location": "https://upload.example/priv-session"})
+        if "upload.example/priv-session" in url:
+            return httpx.Response(200, json={"id": "yt_priv_1"})
+        return httpx.Response(404)
+
+    yt = YouTubePublisher(
+        client_id="yt-id",
+        client_secret="yt-sec",
+        redirect_uri="http://localhost:8000/api/v1/social/youtube/callback",
+        http_client=httpx.Client(transport=httpx.MockTransport(yt_handler)),
+    )
+    yt.upload_video(
+        access_token="tok",
+        video_path=video_file,
+        title="Private short",
+        description="Desc",
+        tags=["#shorts"],
+        privacy_status="SELF_ONLY",
+    )
+    assert seen_yt_meta[0]["status"]["privacyStatus"] == "private"
 
 
 def test_publication_service_staggered_scheduling_and_due_execution(db_session, test_settings, tmp_path: Path) -> None:

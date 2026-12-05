@@ -184,11 +184,15 @@ class TikTokPublisher:
             }
         }
         if is_direct:
-            tt_privacy = (
-                privacy_status
-                if privacy_status in {"PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"}
-                else "PUBLIC_TO_EVERYONE"
-            )
+            privacy_map = {
+                "PUBLIC_TO_EVERYONE": "PUBLIC_TO_EVERYONE",
+                "MUTUAL_FOLLOW_FRIENDS": "MUTUAL_FOLLOW_FRIENDS",
+                "SELF_ONLY": "SELF_ONLY",
+                "public": "PUBLIC_TO_EVERYONE",
+                "private": "SELF_ONLY",
+                "unlisted": "SELF_ONLY",
+            }
+            tt_privacy = privacy_map.get(privacy_status, "PUBLIC_TO_EVERYONE")
             payload["post_info"] = {
                 "title": caption,
                 "privacy_level": tt_privacy,

@@ -3,6 +3,8 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarClock,
+  Check,
+  Copy,
   ExternalLink,
   Film,
   GripVertical,
@@ -31,6 +33,7 @@ interface PublishQueueProps {
     accountIds: string[];
     intervalMinutes: number;
     blockGapMinutes: number;
+    privacyStatus: string;
     startAt?: string | null;
   }) => Promise<void>;
   onReorderJobs: (jobIds: string[]) => Promise<void>;
@@ -112,7 +115,9 @@ export function PublishQueue({
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
   const [intervalMinutes, setIntervalMinutes] = useState(60);
   const [blockGapMinutes, setBlockGapMinutes] = useState(180);
+  const [privacyStatus, setPrivacyStatus] = useState("public");
   const [startAt, setStartAt] = useState("");
+  const [copiedPreview, setCopiedPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Drag & Drop + Preview + Inline Edit state
@@ -140,6 +145,7 @@ export function PublishQueue({
         accountIds: selectedAccounts,
         intervalMinutes,
         blockGapMinutes,
+        privacyStatus,
         startAt: startAt ? new Date(startAt).toISOString() : null,
       });
       setSelectedClips([]);
@@ -276,18 +282,25 @@ export function PublishQueue({
                 </button>
               </div>
               {acc.platform === "tiktok" && (
-                <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs">
-                  <span className="text-zinc-400">Режим TikTok:</span>
-                  <select
-                    value={acc.tiktok_publish_mode}
-                    onChange={(e) =>
-                      onToggleTiktokMode(acc.id, e.target.value as "INBOX_DRAFT" | "DIRECT_POST")
-                    }
-                    className="rounded-lg border border-white/10 bg-[#09090B] px-2 py-1 text-zinc-100"
-                  >
-                    <option value="INBOX_DRAFT">Черновик (Inbox)</option>
-                    <option value="DIRECT_POST">Прямой пост</option>
-                  </select>
+                <div className="mt-3 space-y-1.5 border-t border-white/[0.06] pt-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-zinc-400">Режим TikTok:</span>
+                    <select
+                      value={acc.tiktok_publish_mode}
+                      onChange={(e) =>
+                        onToggleTiktokMode(acc.id, e.target.value as "INBOX_DRAFT" | "DIRECT_POST")
+                      }
+                      className="rounded-lg border border-white/10 bg-[#09090B] px-2 py-1 text-zinc-100"
+                    >
+                      <option value="INBOX_DRAFT">Черновик (Inbox)</option>
+                      <option value="DIRECT_POST">Прямой пост</option>
+                    </select>
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    {acc.tiktok_publish_mode === "INBOX_DRAFT"
+                      ? "API черновиков отправляет только видео; подпись и #теги вставляются в TikTok."
+                      : "Прямой пост передаёт описание и #теги автоматически."}
+                  </div>
                 </div>
               )}
             </div>
@@ -445,6 +458,19 @@ export function PublishQueue({
               onChange={(e) => setBlockGapMinutes(Number(e.target.value))}
               className="w-20 rounded-lg border border-white/10 bg-[#09090B] px-2 py-1 text-xs text-zinc-100"
             />
+          </label>
+
+          <label className="flex items-center gap-1.5 text-xs text-zinc-400">
+            Видимость:
+            <select
+              value={privacyStatus}
+              onChange={(e) => setPrivacyStatus(e.target.value)}
+              className="rounded-lg border border-white/10 bg-[#09090B] px-2 py-1 text-xs text-zinc-100"
+            >
+              <option value="public">Публично</option>
+              <option value="private">Приватно / SELF_ONLY</option>
+              <option value="unlisted">По ссылке (YT)</option>
+            </select>
           </label>
 
           <label className="flex items-center gap-1.5 text-xs text-zinc-400">
@@ -728,6 +754,33 @@ export function PublishQueue({
                     ))}
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const body = (previewJob.description || previewJob.title || "").trim();
+                    const tagLine = (previewJob.tags_json || [])
+                      .map((t) => (t.startsWith("#") ? t : `#${t}`))
+                      .join(" ");
+                    const text = body && tagLine ? `${body}\n\n${tagLine}` : body || tagLine;
+                    try {
+                      if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(text);
+                      }
+                      setCopiedPreview(true);
+                      window.setTimeout(() => setCopiedPreview(false), 2000);
+                    } catch {
+                      // ignore clipboard permission errors
+                    }
+                  }}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-800"
+                >
+                  {copiedPreview ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedPreview ? "Скопировано!" : "Скопировать описание и теги"}
+                </button>
               </div>
             </div>
           )}

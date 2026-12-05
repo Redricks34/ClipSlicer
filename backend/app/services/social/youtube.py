@@ -149,8 +149,16 @@ class YouTubePublisher:
         if "#shorts" not in clean_title.lower():
             clean_title = f"{clean_title} #Shorts"[:100]
 
+        yt_privacy_map = {
+            "public": "public",
+            "private": "private",
+            "unlisted": "unlisted",
+            "PUBLIC_TO_EVERYONE": "public",
+            "SELF_ONLY": "private",
+            "MUTUAL_FOLLOW_FRIENDS": "unlisted",
+        }
         status_block: dict[str, Any] = {
-            "privacyStatus": privacy_status if privacy_status in {"public", "private", "unlisted"} else "public",
+            "privacyStatus": yt_privacy_map.get(privacy_status, "public"),
             "selfDeclaredMadeForKids": False,
         }
         if publish_at is not None:

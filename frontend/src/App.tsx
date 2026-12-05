@@ -125,11 +125,29 @@ export default function App() {
     return api.rerenderClip(clipId);
   };
 
-  const handlePublishClip = async (clipId: string, accountId: string, publishNow: boolean) => {
-    await api.createPublication({ clip_id: clipId, account_id: accountId, publish_now: publishNow });
+  const handlePublishClip = async (
+    clipId: string,
+    accountId: string,
+    publishNow: boolean,
+    options?: { title?: string; description?: string; tags?: string[]; privacy_status?: string },
+  ) => {
+    await api.createPublication({
+      clip_id: clipId,
+      account_id: accountId,
+      publish_now: publishNow,
+      title: options?.title,
+      description: options?.description,
+      tags: options?.tags,
+      privacy_status: options?.privacy_status,
+    });
     setPublications(await api.listPublications());
     await refreshProjects();
     setTab("publish");
+  };
+
+  const handleToggleTiktokMode = async (id: string, mode: "INBOX_DRAFT" | "DIRECT_POST") => {
+    await api.updateAccountMode(id, mode);
+    setAccounts(await api.listAccounts());
   };
 
   const handleConnectYoutube = async () => {
@@ -183,6 +201,7 @@ export default function App() {
               onUpdateClip={handleUpdateClip}
               onRerenderClip={handleRerenderClip}
               onPublishClip={handlePublishClip}
+              onToggleTiktokMode={handleToggleTiktokMode}
               onQueueBlock={(clipIds) => {
                 setPreselectedClipIds(clipIds);
                 setTab("publish");
@@ -208,20 +227,25 @@ export default function App() {
             preselectedClipIds={preselectedClipIds}
             onConnectYoutube={handleConnectYoutube}
             onConnectTiktok={handleConnectTiktok}
-            onToggleTiktokMode={async (id, mode) => {
-              await api.updateAccountMode(id, mode);
-              setAccounts(await api.listAccounts());
-            }}
+            onToggleTiktokMode={handleToggleTiktokMode}
             onDeleteAccount={async (id) => {
               await api.deleteAccount(id);
               setAccounts(await api.listAccounts());
             }}
-            onBatchSchedule={async ({ clipIds, accountIds, intervalMinutes, blockGapMinutes, startAt }) => {
+            onBatchSchedule={async ({
+              clipIds,
+              accountIds,
+              intervalMinutes,
+              blockGapMinutes,
+              privacyStatus,
+              startAt,
+            }) => {
               await api.batchSchedule({
                 clip_ids: clipIds,
                 account_ids: accountIds,
                 interval_minutes: intervalMinutes,
                 block_gap_minutes: blockGapMinutes,
+                privacy_status: privacyStatus,
                 start_at: startAt ?? null,
               });
               setPublications(await api.listPublications());

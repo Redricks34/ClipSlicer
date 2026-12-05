@@ -149,6 +149,7 @@ export const api = {
     account_id: string;
     title?: string;
     description?: string;
+    tags?: string[];
     privacy_status?: string;
     scheduled_at?: string | null;
     publish_now?: boolean;

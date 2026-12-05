@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
-import { CalendarPlus, Download, Layers, Plus, RefreshCw, Save, Send, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { CalendarPlus, Check, Copy, Download, Layers, Plus, RefreshCw, Save, Send, Sparkles, Tag, Trash2, X } from "lucide-react";
 import { api, subscribeProjectEvents } from "../api/client";
 import type { Banner, Clip, Project, SocialAccount, SubtitleSegment, TagSuggestionResult } from "../types";
 import { PhonePreview } from "./PhonePreview";
+
+interface PublishClipOptions {
+  title?: string;
+  description?: string;
+  tags?: string[];
+  privacy_status?: string;
+}
 
 interface ProjectWorkspaceProps {
   projects: Project[];
@@ -13,7 +20,13 @@ interface ProjectWorkspaceProps {
   onDeleteProject: (id: string) => Promise<void>;
   onUpdateClip: (clipId: string, body: Partial<Clip>) => Promise<Clip>;
   onRerenderClip: (clipId: string) => Promise<Clip>;
-  onPublishClip: (clipId: string, accountId: string, publishNow: boolean) => Promise<void>;
+  onPublishClip: (
+    clipId: string,
+    accountId: string,
+    publishNow: boolean,
+    options?: PublishClipOptions,
+  ) => Promise<void>;
+  onToggleTiktokMode?: (accountId: string, mode: "INBOX_DRAFT" | "DIRECT_POST") => Promise<void>;
   onQueueBlock?: (clipIds: string[]) => void;
 }
 
@@ -35,6 +48,42 @@ function formatClock(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 
+function buildCaptionClipboardText(title: string, description: string, tags: string[]): string {
+  const body = (description.trim() || title.trim()).trim();
+  const tagLine = tags
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => (t.startsWith("#") ? t : `#${t}`))
+    .join(" ");
+  if (body && tagLine) return `${body}\n\n${tagLine}`;
+  return body || tagLine;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function ProjectWorkspace({
   projects,
   banners,
@@ -45,11 +94,15 @@ export function ProjectWorkspace({
   onUpdateClip,
   onRerenderClip,
   onPublishClip,
+  onToggleTiktokMode,
   onQueueBlock,
 }: ProjectWorkspaceProps) {
   const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id || "");
   const [selectedClipId, setSelectedClipId] = useState<string>("");
   const [publishAccountId, setPublishAccountId] = useState<string>(accounts[0]?.id || "");
+  const [publishPrivacy, setPublishPrivacy] = useState<string>("public");
+  const [publishing, setPublishing] = useState(false);
+  const [copiedCaption, setCopiedCaption] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId) || projects[0] || null;
@@ -212,6 +265,49 @@ export function ProjectWorkspace({
   };
 
   const activeBanner = banners.find((b) => b.id === (draftBannerId || selectedClip?.banner_id)) || null;
+  const selectedAccount = accounts.find((a) => a.id === (publishAccountId || accounts[0]?.id)) || null;
+
+  useEffect(() => {
+    if (!selectedAccount) return;
+    if (selectedAccount.platform === "tiktok") {
+      if (!["PUBLIC_TO_EVERYONE", "SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS"].includes(publishPrivacy)) {
+        setPublishPrivacy("PUBLIC_TO_EVERYONE");
+      }
+    } else if (!["public", "unlisted", "private"].includes(publishPrivacy)) {
+      setPublishPrivacy("public");
+    }
+  }, [selectedAccount?.id, selectedAccount?.platform]);
+
+  const handleCopyCaption = async () => {
+    const text = buildCaptionClipboardText(draftTitle, draftDescription, draftTags);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedCaption(true);
+      setMetaNotice("Описание и теги скопированы в буфер");
+      window.setTimeout(() => setCopiedCaption(false), 2000);
+    }
+  };
+
+  const handlePublishSelectedClip = async () => {
+    if (!selectedClip || !selectedAccount) return;
+    setPublishing(true);
+    setMetaNotice(null);
+    try {
+      await onUpdateClip(selectedClip.id, {
+        title: draftTitle,
+        description: draftDescription,
+        hashtags_json: draftTags,
+      });
+      await onPublishClip(selectedClip.id, selectedAccount.id, true, {
+        title: draftTitle,
+        description: draftDescription,
+        tags: draftTags,
+        privacy_status: publishPrivacy,
+      });
+    } finally {
+      setPublishing(false);
+    }
+  };
 
   if (projects.length === 0) {
     return (
@@ -644,30 +740,117 @@ export function ProjectWorkspace({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
-                    <select
-                      value={publishAccountId || accounts[0]?.id || ""}
-                      onChange={(e) => setPublishAccountId(e.target.value)}
-                      className="rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100"
-                    >
-                      {accounts.length === 0 && <option value="">Нет подключённых аккаунтов</option>}
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.platform.toUpperCase()} — {a.account_name}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      disabled={(!publishAccountId && !accounts[0]) || selectedClip.status !== "ready"}
-                      onClick={() =>
-                        onPublishClip(selectedClip.id, publishAccountId || accounts[0].id, true)
-                      }
-                      className="flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-40"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      Опубликовать сейчас
-                    </button>
+                  <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Аккаунт для публикации"
+                        value={publishAccountId || accounts[0]?.id || ""}
+                        onChange={(e) => setPublishAccountId(e.target.value)}
+                        className="rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100"
+                      >
+                        {accounts.length === 0 && <option value="">Нет подключённых аккаунтов</option>}
+                        {accounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.platform.toUpperCase()} — {a.account_name}
+                            {a.platform === "tiktok"
+                              ? a.tiktok_publish_mode === "INBOX_DRAFT"
+                                ? " (Черновик)"
+                                : " (Прямой пост)"
+                              : ""}
+                          </option>
+                        ))}
+                      </select>
+
+                      {selectedAccount?.platform === "tiktok" && onToggleTiktokMode && (
+                        <select
+                          aria-label="Режим публикации TikTok"
+                          value={selectedAccount.tiktok_publish_mode}
+                          onChange={(e) =>
+                            void onToggleTiktokMode(
+                              selectedAccount.id,
+                              e.target.value as "INBOX_DRAFT" | "DIRECT_POST",
+                            )
+                          }
+                          className="rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100"
+                        >
+                          <option value="INBOX_DRAFT">Режим: Черновик (Inbox)</option>
+                          <option value="DIRECT_POST">Режим: Прямой пост</option>
+                        </select>
+                      )}
+
+                      {selectedAccount?.platform === "tiktok" &&
+                        selectedAccount.tiktok_publish_mode === "DIRECT_POST" && (
+                          <select
+                            aria-label="Видимость TikTok"
+                            value={publishPrivacy}
+                            onChange={(e) => setPublishPrivacy(e.target.value)}
+                            className="rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100"
+                          >
+                            <option value="PUBLIC_TO_EVERYONE">Видимость: Всем</option>
+                            <option value="SELF_ONLY">Видимость: Только мне (SELF_ONLY)</option>
+                            <option value="MUTUAL_FOLLOW_FRIENDS">Видимость: Друзья</option>
+                          </select>
+                        )}
+
+                      {selectedAccount?.platform === "youtube" && (
+                        <select
+                          aria-label="Видимость YouTube"
+                          value={publishPrivacy}
+                          onChange={(e) => setPublishPrivacy(e.target.value)}
+                          className="rounded-xl border border-white/10 bg-[#09090B] px-3 py-2 text-xs text-zinc-100"
+                        >
+                          <option value="public">Видимость: Публично</option>
+                          <option value="unlisted">Видимость: По ссылке</option>
+                          <option value="private">Видимость: Приватно</option>
+                        </select>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleCopyCaption}
+                        className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 hover:bg-zinc-800"
+                        title="Скопировать описание и хештеги для вставки вручную"
+                      >
+                        {copiedCaption ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedCaption ? "Скопировано" : "Скопировать описание и теги"}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!selectedAccount || selectedClip.status !== "ready" || publishing}
+                        onClick={handlePublishSelectedClip}
+                        className="flex items-center gap-1.5 rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-40"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {publishing
+                          ? "Отправка..."
+                          : selectedAccount?.platform === "tiktok" &&
+                              selectedAccount.tiktok_publish_mode === "INBOX_DRAFT"
+                            ? "Отправить в черновик"
+                            : "Опубликовать сейчас"}
+                      </button>
+                    </div>
+
+                    {selectedAccount?.platform === "tiktok" &&
+                      selectedAccount.tiktok_publish_mode === "INBOX_DRAFT" && (
+                        <p className="text-[11px] text-zinc-400">
+                          Режим <span className="text-zinc-200">Черновик (Inbox)</span> отправляет видео сразу в
+                          черновики TikTok, но TikTok API не принимает описание и #теги для черновиков — скопируйте
+                          их кнопкой выше и вставьте в приложении, либо переключитесь на «Прямой пост».
+                        </p>
+                      )}
+                    {selectedAccount?.platform === "tiktok" &&
+                      selectedAccount.tiktok_publish_mode === "DIRECT_POST" && (
+                        <p className="text-[11px] text-zinc-400">
+                          Режим <span className="text-zinc-200">Прямой пост</span> автоматически передаёт описание и
+                          #теги (с автосохранением). Если приложение TikTok ещё в Sandbox без аудита, выберите
+                          «Только мне (SELF_ONLY)» на приватном аккаунте.
+                        </p>
+                      )}
                   </div>
                 </div>
               )}
