@@ -1,7 +1,7 @@
 [project]
 name = "autottvideo-backend"
 version = "0.1.0"
-description = "AutoTTVideo backend: AI highlight clipping, animated VPN banners, karaoke subtitles, and TikTok/YouTube publishing"
+description = "ClipSlicer backend: AI highlight clipping, animated overlay banners, karaoke subtitles, and TikTok/YouTube publishing"
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
