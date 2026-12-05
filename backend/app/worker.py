@@ -320,6 +320,13 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
             analyze_min = project.min_clip_sec
             analyze_max = project.max_clip_sec
 
+        skip_intro_row = db.get(AppSetting, "skip_series_intro")
+        skip_series_intro = (
+            skip_intro_row.value.lower().strip() in {"1", "true", "yes"}
+            if (skip_intro_row is not None and skip_intro_row.value is not None)
+            else settings.skip_series_intro
+        )
+
         llm_finder = _load_llm_finder(db, settings)
         analyzer = HybridHighlightAnalyzer(
             llm_finder=llm_finder,
@@ -338,6 +345,7 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
                 max_clips=project.max_clips,
                 min_clip_sec=analyze_min,
                 max_clip_sec=analyze_max,
+                skip_series_intro=skip_series_intro,
             )
             total_cand = max(1, len(candidates))
             for idx, cand in enumerate(candidates, start=1):
@@ -402,6 +410,7 @@ def process_project_task(project_id: str, settings: Settings, queue: TaskQueue |
                 max_clips=project.max_clips,
                 min_clip_sec=analyze_min,
                 max_clip_sec=analyze_max,
+                skip_series_intro=skip_series_intro,
             )
 
         # Replace existing clips if reprocessing

@@ -46,6 +46,9 @@ def _build_settings_out(db: Session, settings: Settings) -> SettingsOut:
         auto_delete_published_clips=_read_bool_setting(
             db, settings, "auto_delete_published_clips", settings.auto_delete_published_clips
         ),
+        skip_series_intro=_read_bool_setting(
+            db, settings, "skip_series_intro", settings.skip_series_intro
+        ),
         auto_generate_tags=_read_bool_setting(
             db, settings, "auto_generate_tags", settings.auto_generate_tags
         ),

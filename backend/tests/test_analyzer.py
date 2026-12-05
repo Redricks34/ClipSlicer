@@ -7,10 +7,12 @@ from unittest.mock import patch
 import httpx
 import pytest
 from app.services.analyzer import (
+    AudioPeak,
     HeuristicHighlightFinder,
     HybridHighlightAnalyzer,
     LLMHighlightFinder,
     detect_audio_peaks,
+    detect_intro_outro_intervals,
     detect_scene_changes,
 )
 from app.services.downloader import download_from_url, validate_url
@@ -168,3 +170,131 @@ def test_llm_highlight_finder_and_fallback() -> None:
         max_clip_sec=30,
     )
     assert len(fallback_clips) >= 1
+
+
+def test_heuristic_skips_series_intro_and_repeated_episode_openings() -> None:
+    # Simulate a 2-episode compilation (2400s = 40 min) with:
+    # - Episode 1 opening theme at 90..135s (loud brickwalled music + rapid montage cuts)
+    # - Episode 2 repeated opening theme at 1390..1435s (same envelope pattern!)
+    # - Dynamic funny dialogue scenes at 400..620s and 1700..1920s
+    import math
+
+    duration = 2400.0
+    theme_pattern = [round(0.76 + 0.14 * math.sin(i * 0.65) + 0.06 * math.cos(i * 1.4), 4) for i in range(45)]
+
+    peaks: list[AudioPeak] = []
+    for sec in range(int(duration)):
+        if 90 <= sec < 135:
+            e = theme_pattern[sec - 90]
+        elif 1390 <= sec < 1435:
+            e = theme_pattern[sec - 1390]
+        elif 0 <= sec < 40:
+            e = 0.85  # opening splash music
+        elif 400 <= sec < 620 or 1700 <= sec < 1920:
+            # Dynamic dialogue + laughter bursts (alternating speech and short pauses)
+            e = 0.72 if (sec % 3 != 0) else 0.15
+        else:
+            e = 0.25 if (sec % 2 == 0) else 0.12
+        peaks.append(AudioPeak(time_sec=float(sec), energy=e))
+
+    # Rapid title-sequence cuts during both intros; normal pacing during dialogue scenes
+    scenes = (
+        [float(s) for s in range(90, 135, 2)]
+        + [float(s) for s in range(1390, 1435, 2)]
+        + [420.0, 460.0, 510.0, 560.0, 1730.0, 1790.0, 1850.0]
+    )
+
+    excluded = detect_intro_outro_intervals(
+        duration_sec=duration,
+        segments=[],
+        audio_peaks=peaks,
+        scene_changes=scenes,
+    )
+    # Both episode intros and opening/closing edges must be detected
+    assert any(a <= 100.0 and b >= 125.0 for a, b in excluded), f"Ep1 intro missed: {excluded}"
+    assert any(a <= 1400.0 and b >= 1425.0 for a, b in excluded), f"Ep2 repeated intro missed: {excluded}"
+
+    finder = HeuristicHighlightFinder()
+    clips = finder.find_highlights(
+        duration_sec=duration,
+        segments=[],
+        audio_peaks=peaks,
+        scene_changes=scenes,
+        max_clips=2,
+        min_clip_sec=180,
+        max_clip_sec=180,
+        skip_series_intro=True,
+    )
+    assert len(clips) == 2
+    for c in clips:
+        # Neither selected 3-minute block should overlap episode 1 intro (90-135) or episode 2 intro (1390-1435)
+        assert c.end_time <= 95.0 or c.start_time >= 130.0, f"Picked Ep1 intro: {c}"
+        assert c.end_time <= 1395.0 or c.start_time >= 1430.0, f"Picked Ep2 intro: {c}"
+
+
+def test_llm_finder_instructs_and_filters_series_intros() -> None:
+    seen_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_prompts.append(body["messages"][1]["content"])
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "clips": [
+                                        {
+                                            "start": 5.0,
+                                            "end": 40.0,
+                                            "title": "Заставка сериала",
+                                            "hook": "Титры",
+                                            "reason": "Интро",
+                                            "viral_score": 95,
+                                            "hashtags": ["#shorts"],
+                                        },
+                                        {
+                                            "start": 35.0,
+                                            "end": 100.0,
+                                            "title": "Смешная сцена после заставки",
+                                            "hook": "Ахах!",
+                                            "reason": "Диалог",
+                                            "viral_score": 90,
+                                            "hashtags": ["#shorts"],
+                                        },
+                                    ]
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    llm = LLMHighlightFinder(
+        provider="openai",
+        api_key="sk-test",
+        model="gpt-4o-mini",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    segs = [
+        SubtitleSegment(start=10.0, end=25.0, text="В предыдущей серии... В главных ролях...", words=[]),
+        SubtitleSegment(start=50.0, end=95.0, text="Да ладно, серьёзно?! Вот это прикол!", words=[]),
+    ]
+    clips = llm.find_highlights(
+        duration_sec=900.0,
+        segments=segs,
+        max_clips=2,
+        min_clip_sec=30,
+        max_clip_sec=60,
+        skip_series_intro=True,
+        excluded_intervals=[(0.0, 45.0)],
+    )
+    assert "заставки сериалов" in seen_prompts[0].lower()
+    assert "0-45с" in seen_prompts[0]
+    assert len(clips) == 1
+    assert clips[0].start_time == 45.0
+    assert clips[0].end_time == 100.0

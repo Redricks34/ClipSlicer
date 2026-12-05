@@ -11,6 +11,7 @@ class SettingsUpdateRequest(BaseModel):
     whisper_model: str | None = None
     render_device: str | None = None
     auto_delete_published_clips: str | bool | None = None
+    skip_series_intro: str | bool | None = None
     auto_generate_tags: str | bool | None = None
     auto_include_vpn_tag: str | bool | None = None
     default_base_tags: str | None = None
@@ -33,6 +34,7 @@ class SettingsOut(BaseModel):
     whisper_model: str
     render_device: str
     auto_delete_published_clips: bool
+    skip_series_intro: bool
     auto_generate_tags: bool
     auto_include_vpn_tag: bool
     default_base_tags: str

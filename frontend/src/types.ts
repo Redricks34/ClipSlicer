@@ -196,6 +196,7 @@ export interface AppSettings {
   whisper_model: string;
   render_device: "cpu" | "gpu";
   auto_delete_published_clips: boolean;
+  skip_series_intro: boolean;
   auto_generate_tags: boolean;
   auto_include_vpn_tag: boolean;
   default_base_tags: string;

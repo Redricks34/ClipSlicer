@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     whisper_compute_type: str = "int8"
     render_device: str = "cpu"  # cpu | gpu
     auto_delete_published_clips: bool = True
+    skip_series_intro: bool = True
 
     # Smart tagging & description defaults
     auto_generate_tags: bool = True

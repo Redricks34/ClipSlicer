@@ -15,6 +15,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
   const [whisperModel, setWhisperModel] = useState("small");
   const [renderDevice, setRenderDevice] = useState<"cpu" | "gpu">("cpu");
   const [autoDeletePublished, setAutoDeletePublished] = useState(true);
+  const [skipSeriesIntro, setSkipSeriesIntro] = useState(true);
 
   const [autoGenerateTags, setAutoGenerateTags] = useState(true);
   const [autoIncludeVpnTag, setAutoIncludeVpnTag] = useState(true);
@@ -41,6 +42,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
     setWhisperModel(settings.whisper_model);
     setRenderDevice(settings.render_device || "cpu");
     setAutoDeletePublished(settings.auto_delete_published_clips ?? true);
+    setSkipSeriesIntro(settings.skip_series_intro ?? true);
     setAutoGenerateTags(settings.auto_generate_tags ?? true);
     setAutoIncludeVpnTag(settings.auto_include_vpn_tag ?? true);
     setDefaultBaseTags(settings.default_base_tags ?? "#shorts,#рек,#fyp,#рекомендации");
@@ -64,6 +66,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
       whisper_model: whisperModel,
       render_device: renderDevice,
       auto_delete_published_clips: autoDeletePublished,
+      skip_series_intro: skipSeriesIntro,
       auto_generate_tags: autoGenerateTags,
       auto_include_vpn_tag: autoIncludeVpnTag,
       default_base_tags: defaultBaseTags,
@@ -114,7 +117,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
             </select>
           </div>
 
-          <div className="flex items-center pt-4">
+          <div className="flex flex-col justify-center gap-2.5 pt-2">
             <label className="flex cursor-pointer items-center gap-2.5 text-xs text-zinc-200">
               <input
                 type="checkbox"
@@ -123,6 +126,15 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
                 className="h-4 w-4 accent-zinc-100"
               />
               Автоматически удалять фрагменты с диска после отправки во все аккаунты
+            </label>
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-zinc-200">
+              <input
+                type="checkbox"
+                checked={skipSeriesIntro}
+                onChange={(e) => setSkipSeriesIntro(e.target.checked)}
+                className="h-4 w-4 accent-zinc-100"
+              />
+              Игнорировать заставки сериалов, опенинги и титры при поиске моментов
             </label>
           </div>
         </div>

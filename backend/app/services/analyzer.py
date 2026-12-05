@@ -53,6 +53,187 @@ EMOTIONAL_KEYWORDS = {
     "bro",
 }
 
+INTRO_OUTRO_KEYWORDS = (
+    "в предыдущей серии",
+    "в предыдущих сериях",
+    "ранее в сериале",
+    "смотрите в следующей",
+    "в следующей серии",
+    "в главных ролях",
+    "в ролях",
+    "автор сценария",
+    "авторы сценария",
+    "режиссер",
+    "режиссёр",
+    "продюсер",
+    "композитор",
+    "оператор-постановщик",
+    "производство",
+    "телеканал",
+    "подписывайтесь на канал",
+    "подпишись на канал",
+    "ставьте лайк",
+    "previously on",
+    "next time on",
+    "executive producer",
+    "directed by",
+    "written by",
+    "starring",
+)
+
+
+def _merge_intervals(intervals: list[tuple[float, float]], gap: float = 6.0) -> list[tuple[float, float]]:
+    if not intervals:
+        return []
+    ordered = sorted((min(a, b), max(a, b)) for a, b in intervals if b > a)
+    merged: list[tuple[float, float]] = [ordered[0]]
+    for start, end in ordered[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end + gap:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _overlap_seconds(start: float, end: float, intervals: list[tuple[float, float]]) -> float:
+    total = 0.0
+    for a, b in intervals:
+        if b <= start or a >= end:
+            continue
+        total += min(end, b) - max(start, a)
+    return total
+
+
+def _detect_repeated_theme_intervals(
+    audio_peaks: list[AudioPeak],
+    duration_sec: float,
+) -> list[tuple[float, float]]:
+    """Detect recurring TV series intro/outro theme songs across multi-episode compilations."""
+    if duration_sec < 1200.0 or len(audio_peaks) < 600:
+        return []
+
+    # Build dense 1-second energy curve
+    total_sec = int(max(duration_sec, audio_peaks[-1].time_sec + 1))
+    curve = np.zeros(total_sec, dtype=np.float32)
+    for p in audio_peaks:
+        idx = int(round(p.time_sec))
+        if 0 <= idx < total_sec:
+            curve[idx] = max(curve[idx], float(p.energy))
+
+    med = float(np.median(curve))
+    win = 24  # 24-second theme fingerprint
+    min_gap_sec = 600  # at least 10 minutes between episode intros
+    if total_sec <= win + min_gap_sec:
+        return []
+
+    found: list[tuple[float, float]] = []
+    # Check candidate theme windows in the first 4 minutes (covers immediate intro & post-cold-open intro)
+    search_limit = min(240, total_sec - win - min_gap_sec)
+    n_pos = total_sec - win + 1
+    windows = np.lib.stride_tricks.sliding_window_view(curve, win)
+    means = windows.mean(axis=1)
+    stds = windows.std(axis=1)
+
+    for start_t in range(0, max(1, search_limit), 4):
+        if means[start_t] < max(0.35, med * 1.1) or stds[start_t] < 0.015:
+            continue
+        tmpl = (windows[start_t] - means[start_t]) / (stds[start_t] * np.sqrt(win))
+
+        valid_from = start_t + min_gap_sec
+        if valid_from >= n_pos:
+            break
+        later = windows[valid_from:]
+        later_means = means[valid_from:]
+        later_stds = stds[valid_from:]
+
+        # Normalized Pearson correlation across all later windows
+        denom = np.where(later_stds >= 0.015, later_stds * np.sqrt(win), np.inf)
+        centered = later - later_means[:, None]
+        corrs = (centered @ tmpl) / denom
+
+        matches = np.where((corrs >= 0.82) & (later_means >= max(0.35, med * 1.05)))[0]
+        if matches.size > 0:
+            found.append((max(0.0, float(start_t - 4)), min(duration_sec, float(start_t + win + 6))))
+            last_m = -9999
+            for rel_idx in matches:
+                m_t = valid_from + int(rel_idx)
+                if m_t - last_m < 30:
+                    continue
+                last_m = m_t
+                found.append((max(0.0, float(m_t - 4)), min(duration_sec, float(m_t + win + 6))))
+
+    return _merge_intervals(found, gap=12.0)
+
+
+def detect_intro_outro_intervals(
+    *,
+    duration_sec: float,
+    segments: list[SubtitleSegment],
+    audio_peaks: list[AudioPeak],
+    scene_changes: list[float],
+) -> list[tuple[float, float]]:
+    """Identify likely TV series intros, opening title montages, recaps, and end credits."""
+    if duration_sec < 120.0:
+        return []
+
+    raw_intervals: list[tuple[float, float]] = []
+
+    # 1. Standard TV episode / compilation opening & closing splash/credits margins
+    if duration_sec >= 600.0:
+        raw_intervals.append((0.0, 45.0))
+        raw_intervals.append((max(0.0, duration_sec - 50.0), duration_sec))
+
+    # 2. Transcript intro/recap/credits keyword detection
+    if segments:
+        for seg in segments:
+            low = seg.text.lower()
+            if any(kw in low for kw in INTRO_OUTRO_KEYWORDS):
+                raw_intervals.append((max(0.0, seg.start - 5.0), min(duration_sec, seg.end + 8.0)))
+
+    # 3. Sustained loud music-wall + rapid montage / sparse speech detector
+    if len(audio_peaks) >= 30:
+        energies = np.array([p.energy for p in audio_peaks], dtype=np.float32)
+        p75 = float(np.percentile(energies, 75))
+        music_flags: list[tuple[float, float]] = []
+        win_sec = 12.0
+        step_sec = 3.0
+        t = 0.0
+        while t + win_sec <= duration_sec + 0.1:
+            w_end = min(duration_sec, t + win_sec)
+            w_peaks = [p.energy for p in audio_peaks if t <= p.time_sec <= w_end]
+            if len(w_peaks) >= 6:
+                arr = np.array(w_peaks, dtype=np.float32)
+                mean_e = float(arr.mean())
+                cv = float(arr.std()) / max(mean_e, 1e-4)
+                is_loud_music_wall = mean_e >= max(0.55, p75 * 1.12) and cv <= 0.28
+                if is_loud_music_wall:
+                    cuts = sum(1 for s in scene_changes if t <= s <= w_end)
+                    cuts_per_sec = cuts / max(1.0, w_end - t)
+                    has_rapid_montage = cuts_per_sec >= 0.30
+                    near_edge = t < 240.0 or w_end > duration_sec - 150.0
+                    sparse_speech = False
+                    if segments:
+                        w_words = sum(
+                            len(seg.text.split())
+                            for seg in segments
+                            if seg.end >= t and seg.start <= w_end
+                        )
+                        sparse_speech = w_words < 6
+                    if has_rapid_montage or sparse_speech or near_edge:
+                        music_flags.append((t, w_end))
+            t += step_sec
+
+        for a, b in _merge_intervals(music_flags, gap=6.0):
+            span = b - a
+            if 15.0 <= span <= 120.0:
+                raw_intervals.append((max(0.0, a - 2.0), min(duration_sec, b + 3.0)))
+
+    # 4. Recurring theme-song detection across multi-episode compilations
+    raw_intervals.extend(_detect_repeated_theme_intervals(audio_peaks, duration_sec))
+
+    return _merge_intervals(raw_intervals, gap=6.0)
+
 
 @dataclass(slots=True)
 class AudioPeak:
@@ -180,6 +361,8 @@ class HeuristicHighlightFinder:
         max_clips: int = 5,
         min_clip_sec: int = 15,
         max_clip_sec: int = 60,
+        skip_series_intro: bool = True,
+        excluded_intervals: list[tuple[float, float]] | None = None,
     ) -> list[HighlightCandidate]:
         if duration_sec <= 0.5:
             return []
@@ -202,20 +385,47 @@ class HeuristicHighlightFinder:
                 )
             ]
 
+        excl: list[tuple[float, float]] = []
+        if skip_series_intro:
+            excl = (
+                excluded_intervals
+                if excluded_intervals is not None
+                else detect_intro_outro_intervals(
+                    duration_sec=duration_sec,
+                    segments=segments,
+                    audio_peaks=audio_peaks,
+                    scene_changes=scene_changes,
+                )
+            )
+
         step = max(3.0, target_len / 3.0)
-        candidates: list[tuple[float, float, float, str]] = []
+        clean_candidates: list[tuple[float, float, float, str]] = []
+        fallback_candidates: list[tuple[float, float, float, str]] = []
         cursor = 0.0
         while cursor + eff_min <= duration_sec + 0.1:
             end = min(duration_sec, cursor + target_len)
             start = max(0.0, end - target_len)
+            win_len = max(1.0, end - start)
 
-            # Score audio energy
+            # Score audio energy (prefer dynamic speech/laughter over brickwalled music walls)
             win_peaks = [p.energy for p in audio_peaks if start <= p.time_sec <= end]
-            audio_score = (sum(win_peaks) / len(win_peaks)) * 35.0 if win_peaks else 15.0
+            if win_peaks:
+                arr = np.array(win_peaks, dtype=np.float32)
+                mean_e = float(arr.mean())
+                cv = float(arr.std()) / max(mean_e, 1e-4)
+                audio_score = mean_e * 32.0 + min(6.0, cv * 10.0)
+                if skip_series_intro and mean_e >= 0.65 and cv <= 0.22:
+                    audio_score *= 0.45
+            else:
+                audio_score = 15.0
 
-            # Score scene dynamism
+            # Score scene dynamism (penalize ultra-rapid title-sequence montage cuts)
             win_scenes = [s for s in scene_changes if start <= s <= end]
-            scene_score = min(20.0, len(win_scenes) * 4.5)
+            cuts_per_sec = len(win_scenes) / win_len
+            if skip_series_intro and cuts_per_sec >= 0.45:
+                scene_score = 4.0
+            else:
+                scene_score = min(20.0, len(win_scenes) * 4.5)
 
             # Score transcript hooks and emotional triggers
             win_segs = [seg for seg in segments if seg.end >= start and seg.start <= end]
@@ -225,15 +435,25 @@ class HeuristicHighlightFinder:
             punct_hits = joined_text.count("!") + joined_text.count("?")
             text_score = min(40.0, len(win_segs) * 3.0 + kw_hits * 7.0 + punct_hits * 3.5)
 
-            total_score = min(98.0, 38.0 + audio_score + scene_score + text_score)
+            overlap_sec = _overlap_seconds(start, end, excl) if excl else 0.0
+            overlap_ratio = overlap_sec / win_len
+
+            base_score = min(98.0, 38.0 + audio_score + scene_score + text_score)
             snippet = (win_segs[0].text[:65] if win_segs else "Динамичный фрагмент видео").strip()
-            candidates.append((total_score, round(start, 2), round(end, 2), snippet))
+
+            if excl and (overlap_sec >= 8.0 or overlap_ratio >= 0.15):
+                penalized = max(10.0, base_score - overlap_ratio * 55.0 - min(25.0, overlap_sec * 0.5))
+                fallback_candidates.append((penalized, round(start, 2), round(end, 2), snippet))
+            else:
+                clean_candidates.append((base_score, round(start, 2), round(end, 2), snippet))
             cursor += step
 
-        candidates.sort(key=lambda item: item[0], reverse=True)
+        clean_candidates.sort(key=lambda item: item[0], reverse=True)
+        fallback_candidates.sort(key=lambda item: item[0], reverse=True)
+        ordered_candidates = clean_candidates + fallback_candidates
 
         selected: list[HighlightCandidate] = []
-        for score, start, end, snippet in candidates:
+        for score, start, end, snippet in ordered_candidates:
             overlaps = any(not (end <= s.start_time + 2.0 or start >= s.end_time - 2.0) for s in selected)
             if overlaps:
                 continue
@@ -290,20 +510,35 @@ class LLMHighlightFinder:
         max_clips: int = 5,
         min_clip_sec: int = 15,
         max_clip_sec: int = 60,
+        skip_series_intro: bool = True,
+        excluded_intervals: list[tuple[float, float]] | None = None,
     ) -> list[HighlightCandidate]:
         if not self.is_configured:
             raise RuntimeError("LLM provider is not configured")
 
+        excl = list(excluded_intervals or [])
         transcript_lines = "\n".join(
             f"[{seg.start:.1f}-{seg.end:.1f}] {seg.text}" for seg in segments[:250]
         )
         if not transcript_lines:
             transcript_lines = f"[0.0-{duration_sec:.1f}] (Без распознанной речи — опирайся на длительность)"
 
+        intro_rule = ""
+        if skip_series_intro:
+            intro_rule = (
+                "СТРОГО ИГНОРИРУЙ заставки сериалов (опенинги/интро), титры, отбивки "
+                "«в предыдущей серии» / «смотрите далее», рекламу и музыкальные нарезки без диалогов. "
+                "Выбирай только полноценные сюжетные сцены и смешные/интересные диалоги.\n"
+            )
+            if excl:
+                ranges_str = ", ".join(f"{a:.0f}-{b:.0f}с" for a, b in excl[:10])
+                intro_rule += f"НЕ включай автоматически найденные интервалы заставок/титров: {ranges_str}.\n"
+
         prompt = (
             "Ты — редактор вирусных Shorts/TikTok/Reels. Найди самые смешные, интригующие или динамичные моменты.\n"
             f"Длительность видео: {duration_sec:.1f} сек. Нужно до {max_clips} непересекающихся клипов "
             f"длительностью от {min_clip_sec} до {max_clip_sec} сек.\n"
+            f"{intro_rule}"
             "Верни ТОЛЬКО валидный JSON вида:\n"
             '{"clips":[{"start":10.0,"end":35.0,"title":"...","hook":"...","reason":"...","viral_score":90,"hashtags":["#shorts"]}]}\n\n'
             f"Транскрипция:\n{transcript_lines}"
@@ -343,10 +578,21 @@ class LLMHighlightFinder:
             raise ValueError("LLM response did not contain a clips list")
 
         results: list[HighlightCandidate] = []
+        min_valid_len = max(2.0, min_clip_sec * 0.4)
         for item in raw_clips:
             start = max(0.0, float(item.get("start", 0.0)))
             end = min(duration_sec, float(item.get("end", start + min_clip_sec)))
-            if end - start < max(2.0, min_clip_sec * 0.4):
+            if skip_series_intro and excl:
+                # Trim edges if an intro/outro interval touches the beginning or end of the clip
+                for a, b in excl:
+                    if a <= start < b < end:
+                        start = b
+                    elif start < a < end <= b:
+                        end = a
+                overlap = _overlap_seconds(start, end, excl)
+                if overlap >= 8.0 or overlap / max(1.0, end - start) >= 0.2:
+                    continue
+            if end - start < min_valid_len:
                 continue
             results.append(
                 HighlightCandidate(
@@ -385,23 +631,47 @@ class HybridHighlightAnalyzer:
         max_clips: int = 5,
         min_clip_sec: int = 15,
         max_clip_sec: int = 60,
+        skip_series_intro: bool = True,
     ) -> list[HighlightCandidate]:
+        audio_peaks: list[AudioPeak] | None = None
         if self.llm_finder and self.llm_finder.is_configured:
             try:
+                excluded: list[tuple[float, float]] = []
+                if skip_series_intro:
+                    audio_peaks = detect_audio_peaks(video_path) if video_path else []
+                    excluded = detect_intro_outro_intervals(
+                        duration_sec=duration_sec,
+                        segments=segments,
+                        audio_peaks=audio_peaks,
+                        scene_changes=[],
+                    )
                 llm_clips = self.llm_finder.find_highlights(
                     duration_sec=duration_sec,
                     segments=segments,
                     max_clips=max_clips,
                     min_clip_sec=min_clip_sec,
                     max_clip_sec=max_clip_sec,
+                    skip_series_intro=skip_series_intro,
+                    excluded_intervals=excluded,
                 )
                 if llm_clips:
                     return llm_clips
             except Exception as exc:
                 logger.warning("LLM highlight finder failed, falling back to heuristics: %s", exc)
 
-        audio_peaks = detect_audio_peaks(video_path) if video_path else []
+        if audio_peaks is None:
+            audio_peaks = detect_audio_peaks(video_path) if video_path else []
         scene_changes = detect_scene_changes(video_path) if video_path else []
+        excluded_all = (
+            detect_intro_outro_intervals(
+                duration_sec=duration_sec,
+                segments=segments,
+                audio_peaks=audio_peaks,
+                scene_changes=scene_changes,
+            )
+            if skip_series_intro
+            else []
+        )
         return self.heuristic_finder.find_highlights(
             duration_sec=duration_sec,
             segments=segments,
@@ -410,4 +680,6 @@ class HybridHighlightAnalyzer:
             max_clips=max_clips,
             min_clip_sec=min_clip_sec,
             max_clip_sec=max_clip_sec,
+            skip_series_intro=skip_series_intro,
+            excluded_intervals=excluded_all,
         )
