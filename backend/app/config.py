@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "AutoTTVideo"
+    app_name: str = "ClipSlicer"
     app_env: str = "development"
     app_secret_key: str = "dev-insecure-secret-change-in-production"
     database_url: str = "sqlite:///./storage/autottvideo.db"

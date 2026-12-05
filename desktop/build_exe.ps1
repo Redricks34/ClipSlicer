@@ -10,12 +10,12 @@ if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
 Pop-Location
 
 Write-Host "2/3 Running PyInstaller onefile build..." -ForegroundColor Cyan
-Stop-Process -Name AutoTTVideo -Force -ErrorAction SilentlyContinue
+Stop-Process -Name ClipSlicer,AutoTTVideo -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 600
-& "$Root\backend\.venv\Scripts\pyinstaller.exe" --clean --noconfirm "$Root\desktop\AutoTTVideo.spec"
+& "$Root\backend\.venv\Scripts\pyinstaller.exe" --clean --noconfirm "$Root\desktop\ClipSlicer.spec"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$ExePath = Join-Path $Root "dist\AutoTTVideo.exe"
+$ExePath = Join-Path $Root "dist\ClipSlicer.exe"
 if (-not (Test-Path $ExePath)) {
     Write-Error "Build finished without producing $ExePath"
     exit 1

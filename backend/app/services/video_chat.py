@@ -180,7 +180,7 @@ def _call_llm_assistant(
         "model": model,
         "temperature": 0.4,
         "messages": [
-            {"role": "system", "content": "Ты встроенный помощник AutoTTVideo по подбору видео для нарезки."},
+            {"role": "system", "content": "Ты встроенный помощник ClipSlicer по подбору видео для нарезки."},
             {"role": "user", "content": prompt},
         ],
     }

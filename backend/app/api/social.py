@@ -178,7 +178,7 @@ def youtube_callback(
     acc = _upsert_account(db, settings, "youtube", bundle)
     return HTMLResponse(
         f"<html><body><h3>YouTube канал '{html.escape(acc.account_name)}' подключён!</h3>"
-        "<p>Можно закрыть эту вкладку и вернуться в AutoTTVideo.</p></body></html>"
+        "<p>Можно закрыть эту вкладку и вернуться в ClipSlicer.</p></body></html>"
     )
 
 
@@ -221,7 +221,7 @@ def tiktok_callback(
     acc = _upsert_account(db, settings, "tiktok", bundle)
     return HTMLResponse(
         f"<html><body><h3>TikTok аккаунт '{html.escape(acc.account_name)}' подключён!</h3>"
-        "<p>Можно закрыть эту вкладку и вернуться в AutoTTVideo.</p></body></html>"
+        "<p>Можно закрыть эту вкладку и вернуться в ClipSlicer.</p></body></html>"
     )
 
 

@@ -38,7 +38,7 @@ export function Sidebar({
             <Scissors className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-base font-semibold tracking-tight text-zinc-100">AutoTTVideo</h1>
+            <h1 className="text-base font-semibold tracking-tight text-zinc-100">ClipSlicer</h1>
             <p className="text-xs text-zinc-400">Shorts &amp; Reels Studio</p>
           </div>
         </div>

@@ -10,8 +10,8 @@ from cryptography.fernet import InvalidToken
 
 
 def test_settings_defaults_and_paths(tmp_storage: object) -> None:
-    s = Settings(storage_dir=str(tmp_storage))
-    assert s.app_name == "AutoTTVideo"
+    s = Settings(_env_file=None, storage_dir=str(tmp_storage))
+    assert s.app_name == "ClipSlicer"
     assert s.is_sqlite is True
     assert s.storage_path.exists()
     assert s.banners_dir.name == "banners"

@@ -625,7 +625,7 @@ def run_worker_loop() -> None:  # pragma: no cover - standalone Docker worker en
         raise RuntimeError("REDIS_URL must be set when running standalone worker process")
 
     r = redis.Redis.from_url(settings.redis_url.strip(), decode_responses=True)
-    logger.info("AutoTTVideo worker connected to Redis, waiting for jobs...")
+    logger.info("ClipSlicer worker connected to Redis, waiting for jobs...")
     last_scheduler_tick = 0.0
     while True:
         item = r.blpop(QUEUE_KEY, timeout=2)

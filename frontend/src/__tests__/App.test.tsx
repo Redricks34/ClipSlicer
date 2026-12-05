@@ -8,7 +8,7 @@ describe("App navigation & v2 studio features", () => {
     vi.restoreAllMocks();
     vi.spyOn(api, "getHealth").mockResolvedValue({
       status: "ok",
-      app_name: "AutoTTVideo",
+      app_name: "ClipSlicer",
       ffmpeg_available: true,
       ffprobe_available: false,
       gpu_encoder: "h264_nvenc",
@@ -81,7 +81,7 @@ describe("App navigation & v2 studio features", () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText(/AutoTTVideo/i)).toBeInTheDocument();
+      expect(screen.getByText(/ClipSlicer/i)).toBeInTheDocument();
     });
 
     expect(screen.getByText(/ИИ-подбор видео для скачивания/i)).toBeInTheDocument();

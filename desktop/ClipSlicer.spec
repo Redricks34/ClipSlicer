@@ -68,7 +68,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="AutoTTVideo",
+    name="ClipSlicer",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

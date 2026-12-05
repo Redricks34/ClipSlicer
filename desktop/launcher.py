@@ -1,4 +1,4 @@
-"""Desktop launcher and PyInstaller onefile entrypoint for AutoTTVideo.
+"""Desktop launcher and PyInstaller onefile entrypoint for ClipSlicer.
 
 Runs the FastAPI backend + in-process worker + built React UI (`frontend/dist`)
 inside a native desktop window (via pywebview, Edge/Chrome --app, or system browser).
@@ -43,7 +43,14 @@ def resolve_runtime_paths(
     if is_frozen:
         base_dir = Path(meipass or getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)).resolve()
         frontend_dist = base_dir / "frontend_dist"
-        default_data_root = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AutoTTVideo"
+        local_base = Path(os.environ.get("LOCALAPPDATA") or Path.home())
+        new_data_root = local_base / "ClipSlicer"
+        legacy_data_root = local_base / "AutoTTVideo"
+        default_data_root = (
+            legacy_data_root
+            if (not new_data_root.exists() and legacy_data_root.exists())
+            else new_data_root
+        )
     else:
         root_dir = Path(__file__).resolve().parent.parent
         frontend_dist = root_dir / "frontend" / "dist"
@@ -51,11 +58,14 @@ def resolve_runtime_paths(
 
     data_root = Path(data_dir_override).resolve() if data_dir_override else default_data_root.resolve()
     storage_dir = data_root / "storage"
+    new_db = storage_dir / "clipslicer.db"
+    legacy_db = storage_dir / "autottvideo.db"
+    db_file = legacy_db if (not new_db.exists() and legacy_db.exists()) else new_db
     return RuntimePaths(
         frontend_dist=frontend_dist.resolve(),
         data_root=data_root,
         storage_dir=storage_dir,
-        db_file=storage_dir / "autottvideo.db",
+        db_file=db_file,
         log_file=data_root / "app.log",
     )
 
@@ -73,7 +83,7 @@ def load_or_create_secret_key(data_root: Path) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="AutoTTVideo Studio Launcher")
+    parser = argparse.ArgumentParser(description="ClipSlicer Studio Launcher")
     parser.add_argument("--port", type=int, default=0, help="Port for local web/API server (0 = auto)")
     parser.add_argument("--headless", action="store_true", help="Run server without opening GUI window")
     parser.add_argument("--data-dir", type=str, default="", help="Override application data directory")
@@ -139,7 +149,7 @@ def _open_ui(url: str, server, server_thread: threading.Thread, data_root: Path)
     try:
         import webview  # type: ignore[import-not-found]
 
-        webview.create_window("AutoTTVideo Studio", url, width=1420, height=900, min_size=(1100, 700))
+        webview.create_window("ClipSlicer Studio", url, width=1420, height=900, min_size=(1100, 700))
         webview.start()
         server.should_exit = True
         return
@@ -216,7 +226,7 @@ def main(argv: list[str] | None = None) -> None:
 
     url = f"http://127.0.0.1:{port}"
     _wait_for_health(url, timeout_sec=25.0)
-    logging.getLogger("launcher").info("AutoTTVideo started on %s (storage=%s)", url, paths.storage_dir)
+    logging.getLogger("launcher").info("ClipSlicer started on %s (storage=%s)", url, paths.storage_dir)
 
     if args.headless:
         try:

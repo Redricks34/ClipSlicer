@@ -22,7 +22,7 @@ def tmp_storage(tmp_path: Path) -> Path:
 def test_settings(tmp_path: Path, tmp_storage: Path) -> Settings:
     db_path = tmp_path / "test.db"
     return Settings(
-        app_name="AutoTTVideo-Test",
+        app_name="ClipSlicer-Test",
         app_env="test",
         app_secret_key="test-secret-key-for-fernet-and-oauth-32bytes!",
         database_url=f"sqlite:///{db_path.as_posix()}",

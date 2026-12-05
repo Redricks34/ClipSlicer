@@ -1,5 +1,5 @@
 [project]
-name = "autottvideo-backend"
+name = "clipslicer-backend"
 version = "0.1.0"
 description = "ClipSlicer backend: AI highlight clipping, animated overlay banners, karaoke subtitles, and TikTok/YouTube publishing"
 requires-python = ">=3.12"
